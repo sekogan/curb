@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="0.10.0"
+VERSION="0.11.0"
 USER_NAME="$(id -un)"
-SHARE_DIR="${HOME}/.local/share/claude-box"
+SHARE_DIR="${HOME}/.local/share/agent-box"
 
 # Derive a tag-safe slug from an image reference (e.g. "myrepo/dev:1.0" → "myrepo-dev-1-0")
 image_slug() {
@@ -166,6 +166,7 @@ build_image() {
         --build-arg USER_UID="$(id -u)" \
         --build-arg USER_GID="$(id -g)" \
         --build-arg USER_NAME="$USER_NAME" \
+        -f "${SHARE_DIR}/Dockerfile.claude" \
         -t "$IMAGE_NAME" \
         "$SHARE_DIR"
 }
