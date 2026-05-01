@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="0.13.1"
+VERSION="0.14.0"
 USER_NAME="$(id -un)"
 SHARE_DIR="${HOME}/.local/share/agent-box"
 
@@ -12,36 +12,96 @@ image_slug() {
 
 usage() {
     cat <<EOF
-Usage: copilot-box [OPTIONS] [COMMAND] [-- COPILOT_ARGS...]
+Usage: agent-box TOOL [OPTIONS] [-- TOOL_ARGS...]
+       agent-box init
+       agent-box --version
 
-Launch GitHub Copilot CLI in an isolated container, mounting the current
-directory (or the directory given by -C) as the workspace.
+Run TOOL in an isolated container, mounting the current directory
+(or the directory given by -C) as the workspace.
 
 The container image is built automatically on first run.
-~/.copilot is mounted so Copilot retains its authentication and
-configuration across invocations.
+Available tools correspond to subdirectories of ~/.local/share/agent-box/.
 
 Commands:
-  init    Write .config/copilot-box.conf in the current directory with the
-          current effective configuration (from ~/.config/copilot-box.conf
-          and CLI flags). Errors if the file already exists.
+  init    Write .config/agent-box.conf in the current directory with the
+          default configuration. Errors if the file already exists.
 
 Options:
   -C, --directory DIR        Change to DIR before doing anything
-  -b, --base-image IMAGE     Base image to layer Copilot CLI on top of
+  -b, --base-image IMAGE     Base image to layer the tool on top of
                              (default: node:lts-slim). Must be
                              Debian/Ubuntu (apt-get) or RHEL/Fedora/UBI (dnf)
                              compatible. Each distinct base image gets its own
                              cached image.
   --rebuild                  Rebuild the container image from scratch (--no-cache)
   -h, --help                 Show this help message
-  --version                  Show the version
+  --version                  Show the version (only as the first argument)
 
-Any arguments after -- are passed directly to the copilot command inside
-the container (e.g. copilot-box -- --no-color).
+Any arguments after -- are passed directly to the tool inside the container.
 EOF
     exit "${1:-0}"
 }
+
+# ---------------------------------------------------------------------------
+# Global flags handled before tool selection
+# ---------------------------------------------------------------------------
+[[ "${1:-}" == "-h" || "${1:-}" == "--help" ]] && usage 0
+if [[ "${1:-}" == "--version" ]]; then
+    echo "agent-box ${VERSION}"
+    exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# init command (tool-agnostic)
+# ---------------------------------------------------------------------------
+if [[ "${1:-}" == "init" ]]; then
+    shift
+    if [[ $# -gt 0 ]]; then
+        echo "agent-box: 'init' does not accept arguments" >&2
+        usage 1
+    fi
+    CONF_FILE=".config/agent-box.conf"
+    if [[ -f "$CONF_FILE" ]]; then
+        echo "agent-box: '${PWD}/${CONF_FILE}' already exists; delete it to reinitialize" >&2
+        exit 1
+    fi
+    mkdir -p .config
+    cat > "$CONF_FILE" <<'EOF'
+# agent-box configuration
+# Sourced before CLI argument parsing; CLI flags take precedence.
+
+# Base image to layer each tool on top of.
+# Must be Debian/Ubuntu (apt-get) or RHEL/Fedora/UBI (dnf) compatible.
+# Each distinct base image gets its own cached container image.
+BASE_IMAGE="node:lts-slim"
+EOF
+    echo "agent-box: created ${PWD}/${CONF_FILE}" >&2
+    exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# Tool selection
+# ---------------------------------------------------------------------------
+if [[ $# -eq 0 ]]; then
+    echo "agent-box: no tool specified" >&2
+    usage 1
+fi
+
+TOOL="$1"
+shift
+
+LIB="${SHARE_DIR}/${TOOL}/lib.sh"
+if [[ ! -f "$LIB" ]]; then
+    echo "agent-box: unknown tool '${TOOL}' (${LIB} not found)" >&2
+    exit 1
+fi
+
+# Provide no-op defaults so lib.sh only needs to define what it uses.
+get_extra_mounts() { :; }
+get_extra_env() { :; }
+
+# shellcheck source=/dev/null
+source "$LIB"
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -49,7 +109,7 @@ EOF
 BASE_IMAGE="node:lts-slim"
 
 # shellcheck source=/dev/null
-[[ -f "${HOME}/.config/copilot-box.conf" ]] && source "${HOME}/.config/copilot-box.conf"
+[[ -f "${HOME}/.config/agent-box.conf" ]] && source "${HOME}/.config/agent-box.conf"
 
 # ---------------------------------------------------------------------------
 # Argument parsing
@@ -58,15 +118,14 @@ BASE_IMAGE="node:lts-slim"
 # and applied after the local config is sourced.
 # ---------------------------------------------------------------------------
 REBUILD=false
-COMMAND=""
-COPILOT_ARGS=()
+TOOL_ARGS=()
 CLI_BASE_IMAGE=""
 
 while [[ $# -gt 0 ]]; do
     case $1 in
         -C|--directory)
             if [[ -z "${2:-}" ]]; then
-                echo "copilot-box: --directory requires an argument" >&2
+                echo "agent-box: --directory requires an argument" >&2
                 usage 1
             fi
             cd "$2"
@@ -74,7 +133,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         --base-image|-b)
             if [[ -z "${2:-}" ]]; then
-                echo "copilot-box: --base-image requires an argument" >&2
+                echo "agent-box: --base-image requires an argument" >&2
                 usage 1
             fi
             CLI_BASE_IMAGE="$2"
@@ -87,69 +146,29 @@ while [[ $# -gt 0 ]]; do
         -h|--help)
             usage 0
             ;;
-        --version)
-            echo "copilot-box ${VERSION}"
-            exit 0
-            ;;
         --)
             shift
-            COPILOT_ARGS=("$@")
+            TOOL_ARGS=("$@")
             break
             ;;
         -*)
-            echo "copilot-box: unknown option: $1" >&2
+            echo "agent-box: unknown option: $1" >&2
             usage 1
             ;;
         *)
-            if [[ -n "$COMMAND" ]]; then
-                echo "copilot-box: unexpected argument: $1" >&2
-                usage 1
-            fi
-            COMMAND="$1"
-            shift
+            echo "agent-box: unexpected argument: $1" >&2
+            usage 1
             ;;
     esac
 done
 
 # shellcheck source=/dev/null
-[[ -f ".config/copilot-box.conf" ]] && source ".config/copilot-box.conf"
+[[ -f ".config/agent-box.conf" ]] && source ".config/agent-box.conf"
 
 [[ -n "$CLI_BASE_IMAGE" ]] && BASE_IMAGE="$CLI_BASE_IMAGE"
 
-# ---------------------------------------------------------------------------
-# init command
-# ---------------------------------------------------------------------------
-if [[ "$COMMAND" == "init" ]]; then
-    if [[ ${#COPILOT_ARGS[@]} -gt 0 ]]; then
-        echo "copilot-box: 'init' does not accept -- arguments" >&2
-        usage 1
-    fi
-    CONF_FILE=".config/copilot-box.conf"
-    if [[ -f "$CONF_FILE" ]]; then
-        echo "copilot-box: '${PWD}/${CONF_FILE}' already exists; delete it to reinitialize" >&2
-        exit 1
-    fi
-    mkdir -p .config
-    cat > "$CONF_FILE" <<EOF
-# copilot-box configuration
-# Sourced before CLI argument parsing; CLI flags take precedence.
-
-# Base image to layer Copilot CLI on top of.
-# Must be Debian/Ubuntu (apt-get) or RHEL/Fedora/UBI (dnf) compatible.
-# Each distinct base image gets its own cached container image.
-BASE_IMAGE="${BASE_IMAGE}"
-EOF
-    echo "copilot-box: created ${PWD}/${CONF_FILE}" >&2
-    exit 0
-fi
-
-if [[ -n "$COMMAND" ]]; then
-    echo "copilot-box: unknown command: $COMMAND" >&2
-    usage 1
-fi
-
 COMMON_IMAGE_NAME="agent-box-common:uid-$(id -u)-$(image_slug "$BASE_IMAGE")"
-IMAGE_NAME="copilot-box:uid-$(id -u)-$(image_slug "$BASE_IMAGE")"
+IMAGE_NAME="${IMAGE_PREFIX}:uid-$(id -u)-$(image_slug "$BASE_IMAGE")"
 
 # ---------------------------------------------------------------------------
 # Image build
@@ -158,7 +177,7 @@ build_common_image() {
     local -a extra_args=()
     [[ "$REBUILD" == "true" ]] && extra_args+=("--no-cache")
 
-    echo "copilot-box: building common image ${COMMON_IMAGE_NAME} ..." >&2
+    echo "agent-box: building common image ${COMMON_IMAGE_NAME} ..." >&2
     podman build \
         "${extra_args[@]}" \
         --build-arg BASE_IMAGE="$BASE_IMAGE" \
@@ -170,35 +189,40 @@ build_common_image() {
         "$SHARE_DIR"
 }
 
-build_image() {
+build_tool_image() {
     local -a extra_args=()
     [[ "$REBUILD" == "true" ]] && extra_args+=("--no-cache")
 
-    echo "copilot-box: building image ${IMAGE_NAME} ..." >&2
+    echo "agent-box: building ${TOOL} image ${IMAGE_NAME} ..." >&2
     podman build \
         "${extra_args[@]}" \
         --build-arg COMMON_IMAGE="$COMMON_IMAGE_NAME" \
         --build-arg USER_NAME="$USER_NAME" \
-        -f "${SHARE_DIR}/Dockerfile.copilot" \
+        -f "${SHARE_DIR}/${TOOL}/Dockerfile" \
         -t "$IMAGE_NAME" \
-        "$SHARE_DIR"
+        "${SHARE_DIR}/${TOOL}"
 }
 
 if [[ "$REBUILD" == "true" ]]; then
     build_common_image
-    build_image
+    build_tool_image
 elif ! podman image exists "$COMMON_IMAGE_NAME" 2>/dev/null; then
     build_common_image
-    build_image
+    build_tool_image
 elif ! podman image exists "$IMAGE_NAME" 2>/dev/null; then
-    build_image
+    build_tool_image
 fi
 
 # ---------------------------------------------------------------------------
-# Ensure Copilot config path exists on the host before mounting.
-# Mounting a non-existent directory causes podman to create it as root.
+# Tool-specific pre-run setup and mounts
+# get_extra_mounts and get_extra_env are defined in lib.sh (or are no-ops).
+# They append flags to EXTRA_MOUNTS and EXTRA_ENV respectively, and may
+# perform pre-run setup (e.g. creating host directories before mounting).
 # ---------------------------------------------------------------------------
-mkdir -p "${HOME}/.copilot"
+EXTRA_MOUNTS=()
+EXTRA_ENV=()
+get_extra_mounts
+get_extra_env
 
 # ---------------------------------------------------------------------------
 # Git config mounts (read-only)
@@ -241,8 +265,9 @@ exec podman run \
     --tty \
     --userns=keep-id \
     -v "${PWD}:/workspace:z" \
-    -v "${HOME}/.copilot:/home/${USER_NAME}/.copilot:z" \
+    "${EXTRA_MOUNTS[@]+"${EXTRA_MOUNTS[@]}"}" \
     "${GIT_CONFIG_MOUNTS[@]+"${GIT_CONFIG_MOUNTS[@]}"}" \
+    "${EXTRA_ENV[@]+"${EXTRA_ENV[@]}"}" \
     "${FORWARDED_ENV[@]+"${FORWARDED_ENV[@]}"}" \
     "$IMAGE_NAME" \
-    "${COPILOT_ARGS[@]+"${COPILOT_ARGS[@]}"}"
+    "${TOOL_ARGS[@]+"${TOOL_ARGS[@]}"}"
