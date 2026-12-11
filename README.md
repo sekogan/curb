@@ -17,6 +17,20 @@ make -C claude install
 make -C copilot install
 ```
 
+The host needs `catatonit`, the init process that podman runs with `--init`. On Fedora and RHEL it is only a weak dependency of podman:
+
+```sh
+sudo dnf install catatonit
+```
+
+Ctrl+Z stops the tool inside the container, and nothing resumes it. To resume it, run this from another terminal:
+
+```sh
+podman kill --signal CONT <container>
+```
+
+`podman ps` shows the container name.
+
 ## Features
 
 - **Isolation** — the tool runs in a container with access only to the current directory and its config, nothing else on the host.

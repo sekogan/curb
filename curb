@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="0.19.0"
+VERSION="0.19.1"
 USER_NAME="$(id -un)"
 SHARE_DIR="${HOME}/.local/share/curb"
 
@@ -361,6 +361,10 @@ fi
 # ---------------------------------------------------------------------------
 # Run
 #
+# --init             runs catatonit as PID 1. It reaps orphaned processes,
+#                    which the tool does not do as PID 1. The tool then
+#                    stops on Ctrl+Z and nothing resumes it.
+#
 # --userns=keep-id   maps the host UID:GID to the same UID:GID inside the
 #                    container, which is what the Dockerfile user was built
 #                    with. This avoids root inside the container and ensures
@@ -376,6 +380,7 @@ fi
 # ---------------------------------------------------------------------------
 exec podman run \
     --rm \
+    --init \
     --interactive \
     --tty \
     --userns=keep-id \
