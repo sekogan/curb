@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="0.19.1"
+VERSION="0.19.2"
 USER_NAME="$(id -un)"
 SHARE_DIR="${HOME}/.local/share/curb"
 
@@ -357,6 +357,7 @@ fi
 # Environment variables forwarded to the container
 # ---------------------------------------------------------------------------
 [[ -n "${EDITOR:-}" ]] && PODMAN_ARGS+=(--env "EDITOR=${EDITOR}")
+PODMAN_ARGS+=(--env TERM --env COLORTERM --env TERM_PROGRAM --env TERM_PROGRAM_VERSION)
 
 # ---------------------------------------------------------------------------
 # Run
