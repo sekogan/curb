@@ -350,6 +350,7 @@ fi
 # Environment variables forwarded to the container
 # ---------------------------------------------------------------------------
 [[ -n "${EDITOR:-}" ]] && PODMAN_ARGS+=(--env "EDITOR=${EDITOR}")
+PODMAN_ARGS+=(--env TERM --env COLORTERM --env TERM_PROGRAM --env TERM_PROGRAM_VERSION)
 
 # ---------------------------------------------------------------------------
 # Run
