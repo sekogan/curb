@@ -35,7 +35,7 @@ podman kill --signal CONT <container>
 
 - **Isolation** — the tool runs in a container with access only to the current directory and its config, nothing else on the host.
 - **Custom base images** — layer any tool on top of a Debian/Ubuntu or RHEL/Fedora/UBI image to provide the exact toolchain your project needs.
-- **Per-project configuration** — commit a `.config/curb.conf` to pin the base image for a project (`curb init`).
+- **Per-project configuration** — commit a `curb.conf` (written by `curb init`) or `.config/curb.conf` to pin the base image for a project. If both exist, `curb.conf` wins.
 - **Extra mounts** — mount additional host directories into the container, read-only by default, with `-m/--mount` or `MOUNTS` in `curb.conf`.
 - **SELinux-aware** — volume mounts are labelled correctly for SELinux hosts (Fedora, RHEL).
 
