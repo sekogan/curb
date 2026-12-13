@@ -61,10 +61,13 @@ The container image is built automatically on first run.
 Available tools correspond to subdirectories of ~/.local/share/curb/.
 
 Commands:
-  init    Write .config/curb.conf in the current directory.
-          Errors if the file already exists.
+  init    Write curb.conf in the current directory.
+          Errors if curb.conf or .config/curb.conf already exists.
     -b, --base-image IMAGE     Base image to write into the config
                                (default: node:lts-slim)
+
+Configuration is read from ~/.config/curb.conf, then from curb.conf in the
+workspace directory, or .config/curb.conf there if curb.conf is absent.
 
 Options:
   -C, --directory DIR        Change to DIR before doing anything
@@ -121,12 +124,13 @@ if [[ "${1:-}" == "init" ]]; then
                 ;;
         esac
     done
-    CONF_FILE=".config/curb.conf"
-    if [[ -f "$CONF_FILE" ]]; then
-        echo "curb: '${PWD}/${CONF_FILE}' already exists; delete it to reinitialize" >&2
-        exit 1
-    fi
-    mkdir -p .config
+    CONF_FILE="curb.conf"
+    for existing in curb.conf .config/curb.conf; do
+        if [[ -f "$existing" ]]; then
+            echo "curb: '${PWD}/${existing}' already exists; delete it to reinitialize" >&2
+            exit 1
+        fi
+    done
     cat > "$CONF_FILE" <<EOF
 # curb configuration
 # Sourced before CLI argument parsing; CLI flags take precedence.
@@ -243,7 +247,11 @@ while [[ $# -gt 0 ]]; do
 done
 
 # shellcheck source=/dev/null
-[[ -f ".config/curb.conf" ]] && source ".config/curb.conf"
+if [[ -f curb.conf ]]; then
+    source curb.conf
+elif [[ -f .config/curb.conf ]]; then
+    source .config/curb.conf
+fi
 
 [[ -n "$CLI_BASE_IMAGE" ]] && BASE_IMAGE="$CLI_BASE_IMAGE"
 
