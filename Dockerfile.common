@@ -37,5 +37,3 @@ RUN groupadd --gid ${USER_GID} ${USER_NAME} 2>/dev/null || \
 USER ${USER_NAME}
 
 ENV PATH="/home/${USER_NAME}/.local/bin:${PATH}"
-
-WORKDIR /workspace
