@@ -4,6 +4,11 @@ Sandbox runner for AI coding agents. Curb your AI's enthusiasm.
 
 Runs each tool in an isolated [Podman](https://podman.io/) container, mounting your current project as the workspace. The container image is built automatically on first run and cached for subsequent runs. Configuration and credentials are mounted from the host so they persist across invocations.
 
+The project directory is mounted at the same path as on the host, with symlinks resolved. So Claude Code keeps sessions, memory and prompt history per project. Container and host sessions of one project share them. curb refuses a directory that would hide paths the container needs. Examples are `/`, your home directory and anything under `/usr`.
+
+> [!NOTE]
+> Earlier versions mounted every project at `/workspace`. Old sessions and memory of all projects stay in `~/.claude/projects/-workspace/`. Move them to the new project folders by hand.
+
 ## Installation
 
 ```sh

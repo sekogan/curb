@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="0.20.0"
+VERSION="0.21.0"
 USER_NAME="$(id -un)"
 SHARE_DIR="${HOME}/.local/share/curb"
 
@@ -12,6 +12,7 @@ image_slug() {
 
 # Parse a mount spec (SRC[:DEST][:ro|rw]) and append a podman -v flag to
 # PODMAN_ARGS. DEST defaults to /mnt/<basename of SRC>; mode defaults to ro.
+# Refuses a DEST equal to the workspace.
 parse_mount_spec() {
     local spec="$1" src dest="" mode="" field
     local -a fields
@@ -47,7 +48,34 @@ parse_mount_spec() {
         echo "curb: mount source '${fields[0]}' does not exist" >&2
         exit 1
     fi
-    PODMAN_ARGS+=(-v "${src}:${dest:-/mnt/$(basename "$src")}:${mode:-ro},z")
+    dest="${dest:-/mnt/$(basename "$src")}"
+    if [[ "${dest%/}" == "$WORKDIR" ]]; then
+        echo "curb: cannot mount '${WORKDIR}' at its own path: a mount uses it as DEST" >&2
+        exit 1
+    fi
+    PODMAN_ARGS+=(-v "${src}:${dest}:${mode:-ro},z")
+}
+
+check_workdir() {
+    local dir="$1" path
+    local -a system=(
+        "/home/${USER_NAME}/.local" "/home/${USER_NAME}/.claude"
+        "/home/${USER_NAME}/.claude.json" "/home/${USER_NAME}/.gitconfig"
+        "/home/${USER_NAME}/.config/git" "/home/${USER_NAME}/.copilot"
+        /bin /dev /etc /lib /lib64 /proc /run /sbin /sys /usr
+        /var/lib /var/cache)
+    for path in "${system[@]}" /tmp /var/tmp; do
+        if [[ "$path/" == "${dir%/}/"* ]]; then
+            echo "curb: cannot mount '${dir}' at its own path: it hides '${path}'" >&2
+            exit 1
+        fi
+    done
+    for path in "${system[@]}"; do
+        if [[ "$dir" == "$path"/* ]]; then
+            echo "curb: cannot mount '${dir}' at its own path: it is inside '${path}'" >&2
+            exit 1
+        fi
+    done
 }
 
 usage() {
@@ -57,7 +85,7 @@ Usage: curb TOOL [OPTIONS] [-- TOOL_ARGS...]
        curb --version
 
 Run TOOL in an isolated container, mounting the current directory
-(or the directory given by -C) as the workspace.
+(or the directory given by -C) at its own path.
 
 The container image is built automatically on first run.
 Available tools correspond to subdirectories of ~/.local/share/curb/.
@@ -274,9 +302,13 @@ PODMAN_ARGS=()
 # flags, read-only unless the spec says :rw. Validated here, before the
 # image build, so a bad spec fails fast.
 # ---------------------------------------------------------------------------
+WORKDIR="$(pwd -P)"
+
 for SPEC in "${MOUNTS[@]+"${MOUNTS[@]}"}" "${CLI_MOUNTS[@]+"${CLI_MOUNTS[@]}"}"; do
     parse_mount_spec "$SPEC"
 done
+
+check_workdir "$WORKDIR"
 
 COMMON_IMAGE_NAME="curb-common:uid-$(id -u)-$(image_slug "$BASE_IMAGE")"
 IMAGE_NAME="${IMAGE_PREFIX}:uid-$(id -u)-$(image_slug "$BASE_IMAGE")"
@@ -393,7 +425,8 @@ exec podman run \
     --interactive \
     --tty \
     --userns=keep-id \
-    -v "${PWD}:/workspace:z" \
+    -v "${WORKDIR}:${WORKDIR}:z" \
+    --workdir "${WORKDIR}" \
     "${PODMAN_ARGS[@]+"${PODMAN_ARGS[@]}"}" \
     "$IMAGE_NAME" \
     "${TOOL_ARGS[@]+"${TOOL_ARGS[@]}"}"
