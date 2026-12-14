@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="0.21.0"
+VERSION="0.22.0"
 USER_NAME="$(id -un)"
 SHARE_DIR="${HOME}/.local/share/curb"
 
@@ -11,8 +11,9 @@ image_slug() {
 }
 
 # Parse a mount spec (SRC[:DEST][:ro|rw]) and append a podman -v flag to
-# PODMAN_ARGS. DEST defaults to /mnt/<basename of SRC>; mode defaults to ro.
-# Refuses a DEST equal to the workspace.
+# PODMAN_ARGS. DEST defaults to the physical path of SRC; mode defaults to ro.
+# Refuses a DEST equal to the workspace and a default DEST that fails
+# check_mount_at_own_path.
 parse_mount_spec() {
     local spec="$1" src dest="" mode="" field
     local -a fields
@@ -48,7 +49,13 @@ parse_mount_spec() {
         echo "curb: mount source '${fields[0]}' does not exist" >&2
         exit 1
     fi
-    dest="${dest:-/mnt/$(basename "$src")}"
+    if [[ -z "$dest" ]]; then
+        dest="$src"
+        if ! check_mount_at_own_path "$dest"; then
+            echo "curb: give an explicit DEST in mount spec '${spec}'" >&2
+            exit 1
+        fi
+    fi
     if [[ "${dest%/}" == "$WORKDIR" ]]; then
         echo "curb: cannot mount '${WORKDIR}' at its own path: a mount uses it as DEST" >&2
         exit 1
@@ -56,8 +63,10 @@ parse_mount_spec() {
     PODMAN_ARGS+=(-v "${src}:${dest}:${mode:-ro},z")
 }
 
-check_workdir() {
-    local dir="$1" path
+# Print an error and return 1 when mounting MOUNT_PATH at its own path would
+# hide or lie inside paths the container needs.
+check_mount_at_own_path() {
+    local mount_path="$1" path
     local -a system=(
         "/home/${USER_NAME}/.local" "/home/${USER_NAME}/.claude"
         "/home/${USER_NAME}/.claude.json" "/home/${USER_NAME}/.gitconfig"
@@ -65,15 +74,15 @@ check_workdir() {
         /bin /dev /etc /lib /lib64 /proc /run /sbin /sys /usr
         /var/lib /var/cache)
     for path in "${system[@]}" /tmp /var/tmp; do
-        if [[ "$path/" == "${dir%/}/"* ]]; then
-            echo "curb: cannot mount '${dir}' at its own path: it hides '${path}'" >&2
-            exit 1
+        if [[ "$path/" == "${mount_path%/}/"* ]]; then
+            echo "curb: cannot mount '${mount_path}' at its own path: it hides '${path}'" >&2
+            return 1
         fi
     done
     for path in "${system[@]}"; do
-        if [[ "$dir" == "$path"/* ]]; then
-            echo "curb: cannot mount '${dir}' at its own path: it is inside '${path}'" >&2
-            exit 1
+        if [[ "$mount_path" == "$path"/* ]]; then
+            echo "curb: cannot mount '${mount_path}' at its own path: it is inside '${path}'" >&2
+            return 1
         fi
     done
 }
@@ -108,7 +117,7 @@ Options:
                              cached image.
   -m, --mount SPEC           Mount an extra host path into the container.
                              SPEC is SRC[:DEST][:ro|rw]; DEST defaults to
-                             /mnt/<basename of SRC>, mode defaults to ro
+                             the physical path of SRC, mode defaults to ro
                              (read-only). May be repeated; appends to MOUNTS
                              from curb.conf. Avoid mounting shared system
                              directories: mounts are SELinux-relabelled.
@@ -176,7 +185,7 @@ if [[ "${1:-}" == "init" ]]; then
 BASE_IMAGE="${INIT_BASE_IMAGE}"
 
 # Extra host paths to mount into the container, read-only unless :rw.
-#   SRC[:DEST][:ro|rw]    DEST defaults to /mnt/<basename of SRC>
+#   SRC[:DEST][:ro|rw]    DEST defaults to the physical path of SRC
 # Use MOUNTS+=( ... ) to extend the list from ~/.config/curb.conf instead
 # of replacing it. CLI -m/--mount flags append to this list. Avoid mounting
 # shared system directories: mounts are SELinux-relabelled.
@@ -308,7 +317,7 @@ for SPEC in "${MOUNTS[@]+"${MOUNTS[@]}"}" "${CLI_MOUNTS[@]+"${CLI_MOUNTS[@]}"}";
     parse_mount_spec "$SPEC"
 done
 
-check_workdir "$WORKDIR"
+check_mount_at_own_path "$WORKDIR" || exit 1
 
 COMMON_IMAGE_NAME="curb-common:uid-$(id -u)-$(image_slug "$BASE_IMAGE")"
 IMAGE_NAME="${IMAGE_PREFIX}:uid-$(id -u)-$(image_slug "$BASE_IMAGE")"
