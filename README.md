@@ -41,8 +41,11 @@ podman kill --signal CONT <container>
 - **Isolation** — the tool runs in a container with access only to the current directory and its config, nothing else on the host.
 - **Custom base images** — layer any tool on top of a Debian/Ubuntu or RHEL/Fedora/UBI image to provide the exact toolchain your project needs.
 - **Per-project configuration** — commit a `curb.conf` (written by `curb init`) or `.config/curb.conf` to pin the base image for a project. If both exist, `curb.conf` wins.
-- **Extra mounts** — mount additional host directories into the container, read-only by default, with `-m/--mount` or `MOUNTS` in `curb.conf`.
+- **Extra mounts** — mount additional host directories into the container, read-only by default, with `-m/--mount` or `MOUNTS` in `curb.conf`. A mount goes to the host path of its source unless `SRC:DEST` names another path.
 - **SELinux-aware** — volume mounts are labelled correctly for SELinux hosts (Fedora, RHEL).
+
+> [!NOTE]
+> Earlier versions mounted extra mounts at `/mnt/<basename>` by default. Use `SRC:/mnt/<name>` to keep the old path.
 
 > [!WARNING]
 > All tools run in **no-confirmation mode** (`--dangerously-skip-permissions` for Claude, `--yolo` for Copilot), meaning they execute commands without asking. The container limits the blast radius to the current directory, but it does **not** make this fully safe. Prompt injection attacks can still instruct the tool to exfiltrate the contents of your working directory.
@@ -57,7 +60,7 @@ Runs [Claude Code](https://claude.ai/code). Mounts `~/.claude` and `~/.claude.js
 curb claude                                     # launch in the current directory
 curb claude -C ~/projects/myapp                 # launch in a specific directory
 curb claude -b ghcr.io/myorg/dev:latest         # use a custom base image
-curb claude -m ~/datasets                       # mount read-only at /mnt/datasets
+curb claude -m ~/datasets                       # mount read-only at its host path
 curb claude -m /srv/cache:/cache:rw             # mount read-write at /cache
 curb claude --rebuild                           # rebuild the container image
 curb claude -- --model claude-opus-4-6          # pass arguments directly to claude
