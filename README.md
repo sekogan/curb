@@ -62,6 +62,12 @@ curb builds the image once and then reuses it. The tool inside does not update i
 
 `base` fails for a base image that exists only locally.
 
+`--no-run` builds the missing images, or rebuilds them with `--rebuild`, and exits without starting the tool. It ignores arguments after `--`. So a script can add it to any command line it already uses. For example, a nightly job can run:
+
+```sh
+curb claude -C ~/projects/myapp --rebuild --no-run
+```
+
 Each rebuild leaves the old image behind without a tag. Run `podman image prune` from time to time to free the space.
 
 > [!NOTE]
@@ -81,6 +87,7 @@ curb claude -m ~/datasets                       # mount read-only at its host pa
 curb claude -m /srv/cache:/cache:rw             # mount read-write at /cache
 curb claude --rebuild                           # install the latest claude
 curb claude --rebuild=base                      # rebuild the whole image
+curb claude --rebuild --no-run                  # rebuild without starting claude
 curb claude -- --model claude-opus-4-6          # pass arguments directly to claude
 ```
 
