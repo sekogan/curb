@@ -124,6 +124,9 @@ Options:
                                curb  everything curb adds to the base image
                                base  pull the base image, then rebuild
                                      everything
+  --no-run                   Build missing images, or rebuild with --rebuild,
+                             then exit without starting the tool. Arguments
+                             after -- are ignored.
   -h, --help                 Show this help message
 
 Any arguments after -- are passed directly to the tool inside the container.
@@ -234,6 +237,7 @@ MOUNTS=()
 # and applied after the local config is sourced.
 # ---------------------------------------------------------------------------
 REBUILD=""
+NO_RUN=false
 TOOL_ARGS=()
 CLI_BASE_IMAGE=""
 CLI_MOUNTS=()
@@ -270,6 +274,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --rebuild=*)
             REBUILD="${1#--rebuild=}"
+            shift
+            ;;
+        --no-run)
+            NO_RUN=true
             shift
             ;;
         -h|--help)
@@ -369,6 +377,8 @@ if (( ${#COMMON_BUILD_FLAGS[@]} )) || ! podman image exists "$COMMON_IMAGE_NAME"
 elif (( ${#TOOL_BUILD_FLAGS[@]} )) || ! podman image exists "$IMAGE_NAME" 2>/dev/null; then
     build_tool_image
 fi
+
+[[ "$NO_RUN" == "true" ]] && exit 0
 
 # ---------------------------------------------------------------------------
 # Tool-specific pre-run setup, mounts, and env vars
