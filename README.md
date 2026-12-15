@@ -50,6 +50,23 @@ podman kill --signal CONT <container>
 > [!WARNING]
 > All tools run in **no-confirmation mode** (`--dangerously-skip-permissions` for Claude, `--yolo` for Copilot), meaning they execute commands without asking. The container limits the blast radius to the current directory, but it does **not** make this fully safe. Prompt injection attacks can still instruct the tool to exfiltrate the contents of your working directory.
 
+## Updating the image
+
+curb builds the image once and then reuses it. The tool inside does not update itself. `--rebuild` rebuilds the image without cache. Its value says how deep the rebuild goes:
+
+| Level | Rebuilds | Downloads |
+|---|---|---|
+| `tool` (default) | the tool only | the tool |
+| `curb` | everything curb adds to the base image: system packages, the user account and the tool | all system packages and the tool |
+| `base` | the same as `curb`, after pulling the base image again | the same as `curb`, plus the base image if the registry has a newer one |
+
+`base` fails for a base image that exists only locally.
+
+Each rebuild leaves the old image behind without a tag. Run `podman image prune` from time to time to free the space.
+
+> [!NOTE]
+> Earlier versions of `--rebuild` rebuilt the system packages too. Use `--rebuild=curb` for that now.
+
 ## Tools
 
 ### [claude](claude/)
@@ -62,7 +79,8 @@ curb claude -C ~/projects/myapp                 # launch in a specific directory
 curb claude -b ghcr.io/myorg/dev:latest         # use a custom base image
 curb claude -m ~/datasets                       # mount read-only at its host path
 curb claude -m /srv/cache:/cache:rw             # mount read-write at /cache
-curb claude --rebuild                           # rebuild the container image
+curb claude --rebuild                           # install the latest claude
+curb claude --rebuild=base                      # rebuild the whole image
 curb claude -- --model claude-opus-4-6          # pass arguments directly to claude
 ```
 
@@ -74,7 +92,7 @@ Runs [GitHub Copilot CLI](https://github.com/github/copilot.vim). Mounts `~/.cop
 curb copilot                                    # launch in the current directory
 curb copilot -C ~/projects/myapp                # launch in a specific directory
 curb copilot -b ghcr.io/myorg/dev:latest        # use a custom base image
-curb copilot --rebuild                          # rebuild the container image
+curb copilot --rebuild                          # install the latest copilot
 ```
 
 ## License

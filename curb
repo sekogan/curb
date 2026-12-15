@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="0.22.0"
+VERSION="0.23.0"
 USER_NAME="$(id -un)"
 SHARE_DIR="${HOME}/.local/share/curb"
 
@@ -121,7 +121,11 @@ Options:
                              (read-only). May be repeated; appends to MOUNTS
                              from curb.conf. Avoid mounting shared system
                              directories: mounts are SELinux-relabelled.
-  --rebuild                  Rebuild the container image from scratch (--no-cache)
+  --rebuild[=LEVEL]          Rebuild the image without cache, from LEVEL up:
+                               tool  the tool only (default)
+                               curb  everything curb adds to the base image
+                               base  pull the base image, then rebuild
+                                     everything
   -h, --help                 Show this help message
   --version                  Show the version (only as the first argument)
 
@@ -236,7 +240,7 @@ MOUNTS=()
 # the right place. Other config-affecting flags are saved as CLI_* overrides
 # and applied after the local config is sourced.
 # ---------------------------------------------------------------------------
-REBUILD=false
+REBUILD=""
 TOOL_ARGS=()
 CLI_BASE_IMAGE=""
 CLI_MOUNTS=()
@@ -268,7 +272,11 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         --rebuild)
-            REBUILD=true
+            REBUILD=tool
+            shift
+            ;;
+        --rebuild=*)
+            REBUILD="${1#--rebuild=}"
             shift
             ;;
         -h|--help)
@@ -289,6 +297,19 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+COMMON_BUILD_FLAGS=()
+TOOL_BUILD_FLAGS=()
+case $REBUILD in
+    "") ;;
+    tool) TOOL_BUILD_FLAGS=(--no-cache) ;;
+    curb) COMMON_BUILD_FLAGS=(--no-cache); TOOL_BUILD_FLAGS=(--no-cache) ;;
+    base) COMMON_BUILD_FLAGS=(--no-cache --pull=always); TOOL_BUILD_FLAGS=(--no-cache) ;;
+    *)
+        echo "curb: invalid rebuild level '${REBUILD}': expected tool, curb or base" >&2
+        usage 1
+        ;;
+esac
 
 # shellcheck source=/dev/null
 if [[ -f curb.conf ]]; then
@@ -326,12 +347,9 @@ IMAGE_NAME="${IMAGE_PREFIX}:uid-$(id -u)-$(image_slug "$BASE_IMAGE")"
 # Image build
 # ---------------------------------------------------------------------------
 build_common_image() {
-    local -a extra_args=()
-    [[ "$REBUILD" == "true" ]] && extra_args+=("--no-cache")
-
     echo "curb: building common image ${COMMON_IMAGE_NAME} ..." >&2
     podman build \
-        "${extra_args[@]}" \
+        "${COMMON_BUILD_FLAGS[@]}" \
         --build-arg BASE_IMAGE="$BASE_IMAGE" \
         --build-arg USER_UID="$(id -u)" \
         --build-arg USER_GID="$(id -g)" \
@@ -342,12 +360,9 @@ build_common_image() {
 }
 
 build_tool_image() {
-    local -a extra_args=()
-    [[ "$REBUILD" == "true" ]] && extra_args+=("--no-cache")
-
     echo "curb: building ${TOOL} image ${IMAGE_NAME} ..." >&2
     podman build \
-        "${extra_args[@]}" \
+        "${TOOL_BUILD_FLAGS[@]}" \
         --build-arg COMMON_IMAGE="$COMMON_IMAGE_NAME" \
         --build-arg USER_NAME="$USER_NAME" \
         -f "${SHARE_DIR}/${TOOL}/Dockerfile" \
@@ -355,13 +370,10 @@ build_tool_image() {
         "${SHARE_DIR}/${TOOL}"
 }
 
-if [[ "$REBUILD" == "true" ]]; then
+if (( ${#COMMON_BUILD_FLAGS[@]} )) || ! podman image exists "$COMMON_IMAGE_NAME" 2>/dev/null; then
     build_common_image
     build_tool_image
-elif ! podman image exists "$COMMON_IMAGE_NAME" 2>/dev/null; then
-    build_common_image
-    build_tool_image
-elif ! podman image exists "$IMAGE_NAME" 2>/dev/null; then
+elif (( ${#TOOL_BUILD_FLAGS[@]} )) || ! podman image exists "$IMAGE_NAME" 2>/dev/null; then
     build_tool_image
 fi
 
