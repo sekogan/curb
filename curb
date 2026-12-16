@@ -127,6 +127,8 @@ Options:
   --no-run                   Build missing images, or rebuild with --rebuild,
                              then exit without starting the tool. Arguments
                              after -- are ignored.
+  --no-auto-update           Do not check for a new version of the tool
+                             (sets AUTO_UPDATE=false)
   -h, --help                 Show this help message
 
 Any arguments after -- are passed directly to the tool inside the container.
@@ -218,9 +220,17 @@ fi
 # Provide a no-op default so lib.sh only needs to define it if used.
 get_extra_args() { :; }
 
+# Print the body of URL. Return non-zero on failure or timeout.
+http_get() {
+    curl -fs --connect-timeout 3 --max-time 5 "$1"
+}
+
 # lib.sh may also define latest_version. It prints the version of the latest
 # release of the tool and nothing else. It returns non-zero on failure.
-# curb installs this version when it builds the tool image.
+# It may use http_get URL to fetch the version with the timeouts of curb.
+# curb installs this version when it builds the tool image. It rebuilds the
+# tool image at start when the image holds another version. Without
+# latest_version the tool image is never updated automatically.
 
 # shellcheck source=/dev/null
 source "$LIB"
@@ -234,6 +244,7 @@ fi
 # Configuration
 # ---------------------------------------------------------------------------
 BASE_IMAGE="node:lts-slim"
+AUTO_UPDATE=true
 MOUNTS=()
 
 # shellcheck source=/dev/null
@@ -249,6 +260,7 @@ REBUILD=""
 NO_RUN=false
 TOOL_ARGS=()
 CLI_BASE_IMAGE=""
+CLI_AUTO_UPDATE=""
 CLI_MOUNTS=()
 
 while [[ $# -gt 0 ]]; do
@@ -287,6 +299,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --no-run)
             NO_RUN=true
+            shift
+            ;;
+        --no-auto-update)
+            CLI_AUTO_UPDATE=false
             shift
             ;;
         -h|--help)
@@ -329,6 +345,12 @@ elif [[ -f .config/curb.conf ]]; then
 fi
 
 [[ -n "$CLI_BASE_IMAGE" ]] && BASE_IMAGE="$CLI_BASE_IMAGE"
+[[ -n "$CLI_AUTO_UPDATE" ]] && AUTO_UPDATE="$CLI_AUTO_UPDATE"
+
+if [[ "$AUTO_UPDATE" != true && "$AUTO_UPDATE" != false ]]; then
+    echo "curb: invalid AUTO_UPDATE value '${AUTO_UPDATE}': expected true or false" >&2
+    exit 1
+fi
 
 # ---------------------------------------------------------------------------
 # Podman run arguments
@@ -409,6 +431,29 @@ fetch_latest_version() {
     LATEST_VERSION="$version"
 }
 
+# Print the curb.version label of the tool image.
+image_version() {
+    podman image inspect --format '{{index .Labels "curb.version"}}' "$IMAGE_NAME" 2>/dev/null
+}
+
+# Rebuild the tool image if it does not hold the latest version.
+# Do nothing if lib.sh has no latest_version.
+# Return 1 if the check fails and 2 if the update fails.
+# Return 3 if another curb held the lock and the image is still stale.
+# Then this curb does not build.
+# Return 2 without a build once UPDATE_INTERRUPTED is true.
+update_tool_image() {
+    fetch_latest_version || return 1
+    [[ -n "$LATEST_VERSION" ]] || return 0
+    [[ "$(image_version)" == "$LATEST_VERSION" ]] && return 0
+    [[ "$UPDATE_INTERRUPTED" == false ]] || return 2
+    take_lock 9 "$IMAGE_NAME" || return 2
+    [[ "$(image_version)" == "$LATEST_VERSION" ]] && return 0
+    [[ "$WAITED" == false ]] || return 3
+    [[ "$UPDATE_INTERRUPTED" == false ]] || return 2
+    build_tool_image || return 2
+}
+
 build_common_image() {
     echo "curb: building common image ${COMMON_IMAGE_NAME} ..." >&2
     podman build \
@@ -436,6 +481,7 @@ build_tool_image() {
 
 FORCE_COMMON=false
 FORCE_TOOL=false
+TOOL_IMAGE_CHECKED=false
 (( ${#COMMON_BUILD_FLAGS[@]} )) && FORCE_COMMON=true
 (( ${#TOOL_BUILD_FLAGS[@]} )) && FORCE_TOOL=true
 
@@ -463,10 +509,58 @@ if [[ "$NEED_COMMON" == true || "$FORCE_TOOL" == true ]] ||
     if build_needed "$IMAGE_NAME" "$FORCE_TOOL"; then
         build_tool_image
     fi
+    TOOL_IMAGE_CHECKED=true
 fi
 exec 8>&- 9>&-
 
-[[ "$NO_RUN" == "true" ]] && exit 0
+UPDATE_RESULT=0
+UPDATE_INTERRUPTED=false
+if [[ "$AUTO_UPDATE" == true && "$TOOL_IMAGE_CHECKED" == false ]]; then
+    trap 'UPDATE_INTERRUPTED=true' INT
+    update_tool_image || UPDATE_RESULT=$?
+    trap - INT
+    exec 9>&-
+    [[ "$UPDATE_INTERRUPTED" == true ]] && UPDATE_RESULT=4
+    case $UPDATE_RESULT in
+        1)
+            if [[ "$NO_RUN" == true ]]; then
+                echo "curb: cannot check for a ${TOOL} update" >&2
+            else
+                echo "curb: cannot check for a ${TOOL} update, starting the current image" >&2
+            fi
+            ;;
+        2)
+            if [[ "$NO_RUN" == true ]]; then
+                echo "curb: update of ${IMAGE_NAME} failed" >&2
+            else
+                echo "curb: update of ${IMAGE_NAME} failed, starting the old image" >&2
+                if [[ -t 0 ]]; then
+                    echo "curb: press a key to go on" >&2
+                    read -rsn1 || true
+                fi
+            fi
+            ;;
+        3)
+            if [[ "$NO_RUN" == true ]]; then
+                echo "curb: another curb failed to update ${IMAGE_NAME}" >&2
+            else
+                echo "curb: another curb failed to update ${IMAGE_NAME}, starting the old image" >&2
+            fi
+            ;;
+        4)
+            if [[ "$NO_RUN" == true ]]; then
+                echo "curb: update of ${IMAGE_NAME} interrupted" >&2
+            else
+                echo "curb: update of ${IMAGE_NAME} interrupted, starting the old image" >&2
+            fi
+            ;;
+    esac
+fi
+
+if [[ "$NO_RUN" == "true" ]]; then
+    [[ "$UPDATE_RESULT" == 0 ]] || exit 1
+    exit 0
+fi
 
 # ---------------------------------------------------------------------------
 # Tool-specific pre-run setup, mounts, and env vars
