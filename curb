@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="0.24.2"
+VERSION="0.25.0"
 USER_NAME="$(id -un)"
 SHARE_DIR="${HOME}/.local/share/curb"
 
@@ -225,6 +225,10 @@ fi
 # Provide a no-op default so lib.sh only needs to define it if used.
 get_extra_args() { :; }
 
+# lib.sh may also define latest_version. It prints the version of the latest
+# release of the tool and nothing else. It returns non-zero on failure.
+# curb installs this version when it builds the tool image.
+
 # shellcheck source=/dev/null
 source "$LIB"
 
@@ -353,6 +357,8 @@ done
 
 check_mount_at_own_path "$WORKDIR" || exit 1
 
+LATEST_VERSION=""
+
 COMMON_IMAGE_NAME="curb-common:uid-$(id -u)-$(image_slug "$BASE_IMAGE")"
 IMAGE_NAME="${IMAGE_PREFIX}:uid-$(id -u)-$(image_slug "$BASE_IMAGE")"
 
@@ -399,6 +405,17 @@ build_needed() {
     return 0
 }
 
+# Set LATEST_VERSION to the version that latest_version prints.
+# Leave LATEST_VERSION empty and return 0 if lib.sh has no latest_version.
+# Return 1 if latest_version fails or prints an invalid version.
+fetch_latest_version() {
+    local pattern='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.+-]+)?$' version
+    declare -F latest_version > /dev/null || return 0
+    version="$(latest_version)" || return 1
+    [[ "$version" =~ $pattern ]] || return 1
+    LATEST_VERSION="$version"
+}
+
 build_common_image() {
     echo "curb: building common image ${COMMON_IMAGE_NAME} ..." >&2
     podman build \
@@ -417,6 +434,7 @@ build_tool_image() {
     podman build \
         "${TOOL_BUILD_FLAGS[@]}" \
         --build-arg COMMON_IMAGE="$COMMON_IMAGE_NAME" \
+        --build-arg TOOL_VERSION="$LATEST_VERSION" \
         --build-arg USER_NAME="$USER_NAME" \
         -f "${SHARE_DIR}/${TOOL}/Dockerfile" \
         -t "$IMAGE_NAME" \
@@ -434,6 +452,9 @@ if [[ "$FORCE_COMMON" == true ]] || ! podman image exists "$COMMON_IMAGE_NAME" 2
 fi
 if [[ "$NEED_COMMON" == true || "$FORCE_TOOL" == true ]] ||
         ! podman image exists "$IMAGE_NAME" 2>/dev/null; then
+    if declare -F latest_version > /dev/null && ! fetch_latest_version; then
+        echo "curb: cannot check the latest ${TOOL} version, installing the default one" >&2
+    fi
     take_lock 9 "$IMAGE_NAME"
     TOOL_WAITED="$WAITED"
     if [[ "$NEED_COMMON" == true ]]; then
