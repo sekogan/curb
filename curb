@@ -221,6 +221,11 @@ get_extra_args() { :; }
 # shellcheck source=/dev/null
 source "$LIB"
 
+if ! command -v flock > /dev/null; then
+    echo "curb: flock not found: install util-linux" >&2
+    exit 1
+fi
+
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
@@ -347,6 +352,46 @@ IMAGE_NAME="${IMAGE_PREFIX}:uid-$(id -u)-$(image_slug "$BASE_IMAGE")"
 # ---------------------------------------------------------------------------
 # Image build
 # ---------------------------------------------------------------------------
+
+# Run podman with the lock descriptors 8 and 9 closed.
+podman() {
+    command podman "$@" 8>&- 9>&-
+}
+
+# Open the lock file of image IMAGE on descriptor FD (8 or 9) and lock it.
+# If another curb holds the lock, wait for it and set WAITED to true.
+# Return 1 if the lock cannot be taken.
+take_lock() {
+    local fd="$1" image="$2" file
+    file="${XDG_STATE_HOME:-$HOME/.local/state}/curb/$(image_slug "$image").lock"
+    WAITED=false
+    mkdir -p "${file%/*}" || return 1
+    if [[ "$fd" == 8 ]]; then
+        exec 8>"$file" || return 1
+    else
+        exec 9>"$file" || return 1
+    fi
+    if ! flock -n "$fd"; then
+        echo "curb: waiting for another curb to build ${image} ..." >&2
+        flock "$fd" || return 1
+        WAITED=true
+    fi
+}
+
+# Return 0 if image IMAGE must be built: FORCE is true or the image is missing.
+# Exit with an error if the image is missing after a wait for the lock.
+# Then the build of another curb failed.
+build_needed() {
+    local image="$1" force="$2"
+    [[ "$force" == true ]] && return 0
+    podman image exists "$image" 2>/dev/null && return 1
+    if [[ "$WAITED" == true ]]; then
+        echo "curb: another curb failed to build ${image}" >&2
+        exit 1
+    fi
+    return 0
+}
+
 build_common_image() {
     echo "curb: building common image ${COMMON_IMAGE_NAME} ..." >&2
     podman build \
@@ -371,12 +416,34 @@ build_tool_image() {
         "${SHARE_DIR}/${TOOL}"
 }
 
-if (( ${#COMMON_BUILD_FLAGS[@]} )) || ! podman image exists "$COMMON_IMAGE_NAME" 2>/dev/null; then
-    build_common_image
-    build_tool_image
-elif (( ${#TOOL_BUILD_FLAGS[@]} )) || ! podman image exists "$IMAGE_NAME" 2>/dev/null; then
-    build_tool_image
+FORCE_COMMON=false
+FORCE_TOOL=false
+(( ${#COMMON_BUILD_FLAGS[@]} )) && FORCE_COMMON=true
+(( ${#TOOL_BUILD_FLAGS[@]} )) && FORCE_TOOL=true
+
+NEED_COMMON=false
+if [[ "$FORCE_COMMON" == true ]] || ! podman image exists "$COMMON_IMAGE_NAME" 2>/dev/null; then
+    NEED_COMMON=true
 fi
+if [[ "$NEED_COMMON" == true || "$FORCE_TOOL" == true ]] ||
+        ! podman image exists "$IMAGE_NAME" 2>/dev/null; then
+    take_lock 9 "$IMAGE_NAME"
+    TOOL_WAITED="$WAITED"
+    if [[ "$NEED_COMMON" == true ]]; then
+        take_lock 8 "$COMMON_IMAGE_NAME"
+        [[ "$TOOL_WAITED" == true ]] && WAITED=true
+        if build_needed "$COMMON_IMAGE_NAME" "$FORCE_COMMON"; then
+            build_common_image
+            FORCE_TOOL=true
+        fi
+        exec 8>&-
+    fi
+    WAITED="$TOOL_WAITED"
+    if build_needed "$IMAGE_NAME" "$FORCE_TOOL"; then
+        build_tool_image
+    fi
+fi
+exec 8>&- 9>&-
 
 [[ "$NO_RUN" == "true" ]] && exit 0
 
@@ -443,6 +510,7 @@ PODMAN_ARGS+=(--env TERM --env COLORTERM --env TERM_PROGRAM --env TERM_PROGRAM_V
 #                    directories that are exclusively owned by this
 #                    container.
 # ---------------------------------------------------------------------------
+exec 8>&- 9>&-
 exec podman run \
     --rm \
     --init \
