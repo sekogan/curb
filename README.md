@@ -2,7 +2,7 @@
 
 Sandbox runner for AI coding agents. Curb your AI's enthusiasm.
 
-Runs each tool in an isolated [Podman](https://podman.io/) container, mounting your current project as the workspace. The container image is built automatically on first run and cached for subsequent runs. Configuration and credentials are mounted from the host so they persist across invocations.
+Runs each tool in an isolated [Podman](https://podman.io/) container, mounting your current project as the workspace. The container image is built automatically on first run and cached for subsequent runs. curb rebuilds the tool layer when the tool has a new release. Configuration and credentials are mounted from the host so they persist across invocations.
 
 The project directory is mounted at the same path as on the host, with symlinks resolved. So Claude Code keeps sessions, memory and prompt history per project. Container and host sessions of one project share them. curb refuses a directory that would hide paths the container needs. Examples are `/`, your home directory and anything under `/usr`.
 
@@ -54,7 +54,11 @@ podman kill --signal CONT <container>
 
 ## Updating the image
 
-curb builds the image once and then reuses it. The image turns off the tool's own updater. Its download would be lost when the container exits. `--rebuild` rebuilds the image without cache. Its value says how deep the rebuild goes:
+At each start curb checks for a new release of the tool. If there is one, curb rebuilds the tool layer first. You see the build output and wait. The image turns off the tool's own updater. Its download would be lost when the container exits. To turn the update off, set `AUTO_UPDATE=false` in `curb.conf` or pass `--no-auto-update`. Parallel starts build only once.
+
+The check can fail, for example without network. Then curb prints one line and starts the current image. If the update fails, curb shows the error and waits for a key press. Then it starts the old image. curb does not wait under `--no-run` or without a terminal. Ctrl+C during the update skips it.
+
+`--rebuild` rebuilds the image without cache. Its value says how deep the rebuild goes:
 
 | Level | Rebuilds | Downloads |
 |---|---|---|
@@ -64,16 +68,20 @@ curb builds the image once and then reuses it. The image turns off the tool's ow
 
 `base` fails for a base image that exists only locally.
 
-`--no-run` builds the missing images, or rebuilds them with `--rebuild`, and exits without starting the tool. It ignores arguments after `--`. So a script can add it to any command line it already uses. For example, a nightly job can run:
+`--no-run` builds the missing images. It also updates the tool layer unless the update is off. With `--rebuild` it rebuilds the image instead. Then it exits without starting the tool. The exit code is not zero if the check or the update failed. It ignores arguments after `--`. So a script can add it to any command line it already uses.
+
+To avoid the wait at the first start of the day, run `--no-run` from cron:
 
 ```sh
-curb claude -C ~/projects/myapp --rebuild --no-run
+0 3 * * * ~/.local/bin/curb claude -C ~/projects/myapp --no-run
 ```
+
+One line per tool and base image is enough.
 
 After a build curb removes its old images that have no tag. An image in use by a running container stays until a later build.
 
 > [!NOTE]
-> Images built by earlier versions of curb have no curb label. So curb does not remove them. Run `podman image prune` once to remove them. It removes every image without a tag, not only those of curb.
+> Images built by earlier versions of curb have no curb labels. curb never removes them. `--rebuild=curb` builds the images again with labels. Then run `podman image prune` once by hand to remove the old ones. It removes every image without a tag, not only those of curb.
 
 > [!NOTE]
 > Earlier versions of `--rebuild` rebuilt the system packages too. Use `--rebuild=curb` for that now.
@@ -90,9 +98,10 @@ curb claude -C ~/projects/myapp                 # launch in a specific directory
 curb claude -b ghcr.io/myorg/dev:latest         # use a custom base image
 curb claude -m ~/datasets                       # mount read-only at its host path
 curb claude -m /srv/cache:/cache:rw             # mount read-write at /cache
-curb claude --rebuild                           # install the latest claude
+curb claude --no-auto-update                    # start without the update check
+curb claude --rebuild                           # reinstall claude without cache
 curb claude --rebuild=base                      # rebuild the whole image
-curb claude --rebuild --no-run                  # rebuild without starting claude
+curb claude --no-run                            # update without starting claude
 curb claude -- --model claude-opus-4-6          # pass arguments directly to claude
 ```
 
@@ -104,5 +113,5 @@ Runs [GitHub Copilot CLI](https://github.com/github/copilot.vim). Mounts `~/.cop
 curb copilot                                    # launch in the current directory
 curb copilot -C ~/projects/myapp                # launch in a specific directory
 curb copilot -b ghcr.io/myorg/dev:latest        # use a custom base image
-curb copilot --rebuild                          # install the latest copilot
+curb copilot --rebuild                          # reinstall copilot without cache
 ```

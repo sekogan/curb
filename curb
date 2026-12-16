@@ -94,7 +94,9 @@ Usage: curb TOOL [OPTIONS] [-- TOOL_ARGS...]
 Run TOOL in an isolated container, mounting the current directory
 (or the directory given by -C) at its own path.
 
-The container image is built automatically on first run.
+The container image is built automatically on first run. At each start
+curb checks for a new release of the tool. It rebuilds the tool layer when
+there is one.
 Available tools correspond to subdirectories of ~/.local/share/curb/.
 
 Commands:
@@ -124,10 +126,12 @@ Options:
                                curb  everything curb adds to the base image
                                base  pull the base image, then rebuild
                                      everything
-  --no-run                   Build missing images, or rebuild with --rebuild,
-                             then exit without starting the tool. Arguments
-                             after -- are ignored.
-  --no-auto-update           Do not check for a new version of the tool
+  --no-run                   Build missing images. Update the tool layer
+                             unless the update is off. With --rebuild,
+                             rebuild instead. Then exit without starting
+                             the tool. Exit non-zero if the check or the
+                             update failed. Arguments after -- are ignored.
+  --no-auto-update           Do not check for a new release of the tool
                              (sets AUTO_UPDATE=false)
   -h, --help                 Show this help message
 
@@ -185,6 +189,10 @@ if [[ "${1:-}" == "init" ]]; then
 # Must be Debian/Ubuntu (apt-get) or RHEL/Fedora/UBI (dnf) compatible.
 # Each distinct base image gets its own cached container image.
 BASE_IMAGE="${INIT_BASE_IMAGE}"
+
+# Check for a new release of the tool at each start. Rebuild the tool layer
+# when there is one. Set to false to turn this off.
+#AUTO_UPDATE=true
 
 # Extra host paths to mount into the container, read-only unless :rw.
 #   SRC[:DEST][:ro|rw]    DEST defaults to the physical path of SRC
