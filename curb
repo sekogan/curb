@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="1.0.0"
+VERSION="1.1.0"
 USER_NAME="$(id -un)"
 SHARE_DIR="${HOME}/.local/share/curb"
 
@@ -393,38 +393,32 @@ podman() {
     command podman "$@" 8>&- 9>&-
 }
 
-# Open the lock file of image IMAGE on descriptor FD (8 or 9) and lock it.
-# If another curb holds the lock, wait for it and set WAITED to true.
-# Return 1 if the lock cannot be taken.
-take_lock() {
-    local fd="$1" image="$2" file
-    file="${XDG_STATE_HOME:-$HOME/.local/state}/curb/$(image_slug "$image").lock"
-    WAITED=false
-    mkdir -p "${file%/*}" || return 1
-    if [[ "$fd" == 8 ]]; then
-        exec 8>"$file" || return 1
-    else
-        exec 9>"$file" || return 1
-    fi
-    if ! flock -n "$fd"; then
-        echo "curb: waiting for another curb to build ${image} ..." >&2
-        flock "$fd" || return 1
-        WAITED=true
-    fi
+# Create the lock directory and print the path of the lock file of image
+# IMAGE. Return 1 if the directory cannot be created.
+lock_file() {
+    local dir="${XDG_STATE_HOME:-$HOME/.local/state}/curb"
+    mkdir -p "$dir" || return 1
+    echo "${dir}/$(image_slug "$1").lock"
 }
 
-# Return 0 if image IMAGE must be built: FORCE is true or the image is missing.
-# Exit with an error if the image is missing after a wait for the lock.
-# Then the build of another curb failed.
-build_needed() {
-    local image="$1" force="$2"
-    [[ "$force" == true ]] && return 0
-    podman image exists "$image" 2>/dev/null && return 1
-    if [[ "$WAITED" == true ]]; then
-        echo "curb: another curb failed to build ${image}" >&2
-        exit 1
-    fi
-    return 0
+# Lock descriptor FD. It must be open on the lock file of image IMAGE.
+# If another curb holds the lock, wait for it.
+# Return 0 if the lock was free and 1 after a wait.
+# Call fail_build 1 and return 2 if the lock cannot be taken.
+take_lock() {
+    local fd="$1" image="$2"
+    flock -n "$fd" && return 0
+    echo "curb: waiting for another curb to build ${image} ..." >&2
+    flock "$fd" && return 1
+    fail_build 1
+    return 2
+}
+
+# Print that another curb failed to build image IMAGE and exit 1.
+# Call it if IMAGE is missing after a wait for its lock.
+peer_build_failed() {
+    echo "curb: another curb failed to build $1" >&2
+    exit 1
 }
 
 # Set LATEST_VERSION to the version that latest_version prints.
@@ -438,27 +432,62 @@ fetch_latest_version() {
     LATEST_VERSION="$version"
 }
 
-# Print the curb.version label of the tool image.
-image_version() {
-    podman image inspect --format '{{index .Labels "curb.version"}}' "$IMAGE_NAME" 2>/dev/null
+# Remove the dangling images that curb built. Print one line on failure.
+prune_old_images() {
+    if ! podman image prune -f --filter label=curb.managed=true > /dev/null 2>&1; then
+        echo "curb: cannot remove the old curb images" >&2
+    fi
 }
 
-# Rebuild the tool image if it does not hold the latest version.
-# Do nothing if lib.sh has no latest_version.
-# Return 1 if the check fails and 2 if the update fails.
-# Return 3 if another curb held the lock and the image is still stale.
-# Then this curb does not build.
-# Return 2 without a build once UPDATE_INTERRUPTED is true.
-update_tool_image() {
-    fetch_latest_version || return 1
-    [[ -n "$LATEST_VERSION" ]] || return 0
-    [[ "$(image_version)" == "$LATEST_VERSION" ]] && return 0
-    [[ "$UPDATE_INTERRUPTED" == false ]] || return 2
-    take_lock 9 "$IMAGE_NAME" || return 2
-    [[ "$(image_version)" == "$LATEST_VERSION" ]] && return 0
-    [[ "$WAITED" == false ]] || return 3
-    [[ "$UPDATE_INTERRUPTED" == false ]] || return 2
-    build_tool_image || return 2
+# Set TOOL_IMAGE_VERSION to the curb.version label of the tool image.
+# Unset it if the image is missing.
+read_tool_image() {
+    TOOL_IMAGE_VERSION="$(podman image inspect \
+        --format '{{index .Labels "curb.version"}}' "$IMAGE_NAME" 2>/dev/null)" ||
+        unset TOOL_IMAGE_VERSION
+}
+
+# Print why the tool image needs a build: missing, force or stale.
+# Print nothing if it needs no build. Use the state that read_tool_image
+# set last. The image is stale if it does not hold LATEST_VERSION. It is
+# never stale while LATEST_VERSION is empty.
+tool_build_reason() {
+    if [[ ! -v TOOL_IMAGE_VERSION ]]; then
+        echo missing
+    elif [[ "$FORCE_TOOL" == true ]]; then
+        echo force
+    elif [[ -n "$LATEST_VERSION" && "$TOOL_IMAGE_VERSION" != "$LATEST_VERSION" ]]; then
+        echo stale
+    fi
+}
+
+# Return 0 if the common image needs a build: FORCE_COMMON is true or the
+# image is missing.
+common_needs_build() {
+    [[ "$FORCE_COMMON" == true ]] || ! podman image exists "$COMMON_IMAGE_NAME" 2>/dev/null
+}
+
+# Return 0 if Ctrl+C was pressed during the update.
+interrupted() {
+    [[ "$UPDATE_INTERRUPTED" == true ]]
+}
+
+# Print MSG as a failure of the update. Drop its ", starting ..." part
+# under --no-run. After Ctrl+C print that the update was interrupted
+# instead. Make --no-run exit with status 1.
+update_failed() {
+    local msg="$1"
+    interrupted && msg="update of ${IMAGE_NAME} interrupted, starting the old image"
+    [[ "$NO_RUN" == false ]] || msg="${msg%%, starting *}"
+    echo "curb: ${msg}" >&2
+    NO_RUN_STATUS=1
+}
+
+# Handle a failed build or lock. Exit with STATUS unless TOOL_REASON is
+# stale. For a stale image print that the update failed and return 0.
+fail_build() {
+    [[ "$TOOL_REASON" == stale ]] || exit "$1"
+    update_failed "update of ${IMAGE_NAME} failed, starting the old image"
 }
 
 build_common_image() {
@@ -486,87 +515,91 @@ build_tool_image() {
         "${SHARE_DIR}/${TOOL}"
 }
 
+# Build the common image if common_needs_build returns 0.
+# Run with the lock file of the common image open on descriptor 8.
+# A start that waited for the lock does not build.
+build_common_image_locked() {
+    local waited=0
+    take_lock 8 "$COMMON_IMAGE_NAME" || waited=$?
+    if (( waited == 1 )); then
+        podman image exists "$COMMON_IMAGE_NAME" 2>/dev/null ||
+            peer_build_failed "$COMMON_IMAGE_NAME"
+    elif (( waited == 0 )) && common_needs_build; then
+        build_common_image || fail_build $?
+    fi
+}
+
+# Build the tool image if tool_build_reason prints a reason. Build the
+# common image before it if NEED_COMMON is true. Fetch the latest tool
+# version before the build unless LATEST_VERSION is set.
+# Hold the lock of the tool image on descriptor 9 and the lock of the
+# common image on descriptor 8. A start that waited for a lock never
+# builds. Then report the failed build or update of the other curb.
+# Report the other failures with fail_build.
+build_images() {
+    local lock common_lock waited=0 status=0
+    TOOL_REASON="$(tool_build_reason)"
+    [[ -n "$TOOL_REASON" ]] || return 0
+    if interrupted || ! lock="$(lock_file "$IMAGE_NAME")"; then
+        fail_build 1
+        return 0
+    fi
+    {
+        take_lock 9 "$IMAGE_NAME" || waited=$?
+        (( waited != 2 )) || return 0
+        read_tool_image
+        if (( waited == 1 )); then
+            [[ -v TOOL_IMAGE_VERSION ]] || peer_build_failed "$IMAGE_NAME"
+            [[ "$(tool_build_reason)" != stale ]] ||
+                update_failed "another curb failed to update ${IMAGE_NAME}, starting the old image"
+            return 0
+        fi
+        TOOL_REASON="$(tool_build_reason)"
+        [[ -n "$TOOL_REASON" ]] || return 0
+        if [[ "$NEED_COMMON" == true ]]; then
+            common_lock="$(lock_file "$COMMON_IMAGE_NAME")" || fail_build 1
+            build_common_image_locked 8>"$common_lock" || fail_build 1
+        fi
+        if [[ -z "$LATEST_VERSION" ]] && ! fetch_latest_version; then
+            echo "curb: cannot check the latest ${TOOL} version, installing the default one" >&2
+        fi
+        build_tool_image || status=$?
+        if (( status != 0 )); then
+            fail_build "$status"
+            if ! interrupted && [[ "$NO_RUN" == false && -t 0 ]]; then
+                echo "curb: press a key to go on" >&2
+                read -rsn1 || true
+            fi
+            return 0
+        fi
+        prune_old_images
+    } 9>"$lock" || fail_build 1
+}
+
 FORCE_COMMON=false
 FORCE_TOOL=false
-TOOL_IMAGE_CHECKED=false
 (( ${#COMMON_BUILD_FLAGS[@]} )) && FORCE_COMMON=true
 (( ${#TOOL_BUILD_FLAGS[@]} )) && FORCE_TOOL=true
 
 NEED_COMMON=false
-if [[ "$FORCE_COMMON" == true ]] || ! podman image exists "$COMMON_IMAGE_NAME" 2>/dev/null; then
+if common_needs_build; then
     NEED_COMMON=true
+    FORCE_TOOL=true
 fi
-if [[ "$NEED_COMMON" == true || "$FORCE_TOOL" == true ]] ||
-        ! podman image exists "$IMAGE_NAME" 2>/dev/null; then
-    if declare -F latest_version > /dev/null && ! fetch_latest_version; then
-        echo "curb: cannot check the latest ${TOOL} version, installing the default one" >&2
-    fi
-    take_lock 9 "$IMAGE_NAME"
-    TOOL_WAITED="$WAITED"
-    if [[ "$NEED_COMMON" == true ]]; then
-        take_lock 8 "$COMMON_IMAGE_NAME"
-        [[ "$TOOL_WAITED" == true ]] && WAITED=true
-        if build_needed "$COMMON_IMAGE_NAME" "$FORCE_COMMON"; then
-            build_common_image
-            FORCE_TOOL=true
-        fi
-        exec 8>&-
-    fi
-    WAITED="$TOOL_WAITED"
-    if build_needed "$IMAGE_NAME" "$FORCE_TOOL"; then
-        build_tool_image
-    fi
-    TOOL_IMAGE_CHECKED=true
-fi
-exec 8>&- 9>&-
 
-UPDATE_RESULT=0
+NO_RUN_STATUS=0
 UPDATE_INTERRUPTED=false
-if [[ "$AUTO_UPDATE" == true && "$TOOL_IMAGE_CHECKED" == false ]]; then
+read_tool_image
+if [[ "$AUTO_UPDATE" == true && -z "$(tool_build_reason)" ]]; then
     trap 'UPDATE_INTERRUPTED=true' INT
-    update_tool_image || UPDATE_RESULT=$?
-    trap - INT
-    exec 9>&-
-    [[ "$UPDATE_INTERRUPTED" == true ]] && UPDATE_RESULT=4
-    case $UPDATE_RESULT in
-        1)
-            if [[ "$NO_RUN" == true ]]; then
-                echo "curb: cannot check for a ${TOOL} update" >&2
-            else
-                echo "curb: cannot check for a ${TOOL} update, starting the current image" >&2
-            fi
-            ;;
-        2)
-            if [[ "$NO_RUN" == true ]]; then
-                echo "curb: update of ${IMAGE_NAME} failed" >&2
-            else
-                echo "curb: update of ${IMAGE_NAME} failed, starting the old image" >&2
-                if [[ -t 0 ]]; then
-                    echo "curb: press a key to go on" >&2
-                    read -rsn1 || true
-                fi
-            fi
-            ;;
-        3)
-            if [[ "$NO_RUN" == true ]]; then
-                echo "curb: another curb failed to update ${IMAGE_NAME}" >&2
-            else
-                echo "curb: another curb failed to update ${IMAGE_NAME}, starting the old image" >&2
-            fi
-            ;;
-        4)
-            if [[ "$NO_RUN" == true ]]; then
-                echo "curb: update of ${IMAGE_NAME} interrupted" >&2
-            else
-                echo "curb: update of ${IMAGE_NAME} interrupted, starting the old image" >&2
-            fi
-            ;;
-    esac
+    fetch_latest_version ||
+        update_failed "cannot check for a ${TOOL} update, starting the current image"
 fi
+build_images
+trap - INT
 
-if [[ "$NO_RUN" == "true" ]]; then
-    [[ "$UPDATE_RESULT" == 0 ]] || exit 1
-    exit 0
+if [[ "$NO_RUN" == true ]]; then
+    exit "$NO_RUN_STATUS"
 fi
 
 # ---------------------------------------------------------------------------
@@ -632,7 +665,6 @@ PODMAN_ARGS+=(--env TERM --env COLORTERM --env TERM_PROGRAM --env TERM_PROGRAM_V
 #                    directories that are exclusively owned by this
 #                    container.
 # ---------------------------------------------------------------------------
-exec 8>&- 9>&-
 exec podman run \
     --rm \
     --init \

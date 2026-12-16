@@ -70,7 +70,10 @@ curb builds the image once and then reuses it. The image turns off the tool's ow
 curb claude -C ~/projects/myapp --rebuild --no-run
 ```
 
-Each rebuild leaves the old image behind without a tag. Run `podman image prune` from time to time to free the space.
+After a build curb removes its old images that have no tag. An image in use by a running container stays until a later build.
+
+> [!NOTE]
+> Images built by earlier versions of curb have no curb label. So curb does not remove them. Run `podman image prune` once to remove them. It removes every image without a tag, not only those of curb.
 
 > [!NOTE]
 > Earlier versions of `--rebuild` rebuilt the system packages too. Use `--rebuild=curb` for that now.
