@@ -7,4 +7,6 @@ USER root
 RUN npm install -g @github/copilot
 USER ${USER_NAME}
 
+ENV COPILOT_AUTO_UPDATE=false
+
 ENTRYPOINT ["copilot", "--yolo"]
