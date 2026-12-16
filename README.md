@@ -28,6 +28,8 @@ The host needs `catatonit`, the init process that podman runs with `--init`. On 
 sudo dnf install catatonit
 ```
 
+The host also needs `flock` from util-linux.
+
 Ctrl+Z stops the tool inside the container, and nothing resumes it. To resume it, run this from another terminal:
 
 ```sh
