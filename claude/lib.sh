@@ -2,8 +2,7 @@ TOOL_NAME="claude"
 IMAGE_PREFIX="curb-claude"
 
 latest_version() {
-    curl -fs --connect-timeout 3 --max-time 5 \
-        https://downloads.claude.ai/claude-code-releases/latest
+    http_get https://downloads.claude.ai/claude-code-releases/latest
 }
 
 get_extra_args() {

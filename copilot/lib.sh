@@ -2,8 +2,7 @@ TOOL_NAME="copilot"
 IMAGE_PREFIX="curb-copilot"
 
 latest_version() {
-    curl -fs --connect-timeout 3 --max-time 5 \
-        https://registry.npmjs.org/-/package/@github/copilot/dist-tags |
+    http_get https://registry.npmjs.org/-/package/@github/copilot/dist-tags |
         sed -n 's/.*"latest" *: *"\([^"]*\)".*/\1/p'
 }
 
