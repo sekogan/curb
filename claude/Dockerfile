@@ -12,5 +12,6 @@ USER ${USER_NAME}
 RUN curl -fsSL https://claude.ai/install.sh | bash
 
 ENV CLAUDE_CODE_DISABLE_MOUSE=1
+ENV DISABLE_UPDATES=1
 
 ENTRYPOINT ["claude", "--dangerously-skip-permissions"]

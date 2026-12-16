@@ -52,7 +52,7 @@ podman kill --signal CONT <container>
 
 ## Updating the image
 
-curb builds the image once and then reuses it. The tool inside does not update itself. `--rebuild` rebuilds the image without cache. Its value says how deep the rebuild goes:
+curb builds the image once and then reuses it. The image turns off the tool's own updater. Its download would be lost when the container exits. `--rebuild` rebuilds the image without cache. Its value says how deep the rebuild goes:
 
 | Level | Rebuilds | Downloads |
 |---|---|---|
