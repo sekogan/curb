@@ -18,8 +18,9 @@ var ErrBusy = errors.New("lock is busy")
 // HeldLock is a held lock of one image.
 type HeldLock struct{ file *os.File }
 
-// Unlock releases the lock.
+// Unlock releases the lock. The release holds even when a forked child still shares the file.
 func (l *HeldLock) Unlock() {
+	_ = syscall.Flock(int(l.file.Fd()), syscall.LOCK_UN)
 	_ = l.file.Close()
 }
 
