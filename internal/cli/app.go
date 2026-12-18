@@ -7,8 +7,14 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/user"
+	"path"
+	"slices"
+	"strings"
 
 	"github.com/sekogan/curb/internal/config"
+	"github.com/sekogan/curb/internal/imagebuilder"
+	"github.com/sekogan/curb/internal/mount"
 	"github.com/sekogan/curb/internal/tool"
 	"github.com/sekogan/curb/internal/tool/claude"
 	"github.com/sekogan/curb/internal/tool/copilot"
@@ -21,12 +27,28 @@ const programName = "curb"
 const version = "2.0.0"
 
 // app is one curb process.
+// getenv returns the value of an environment variable, or "" when it is not set.
+// currentUser returns the name of the current user.
 type app struct {
-	workDir  string
-	stdout   io.Writer
-	stderr   io.Writer
-	registry *tool.Registry
-	log      *log.Logger
+	getenv      func(string) string
+	workDir     string
+	stdout      io.Writer
+	stderr      io.Writer
+	currentUser func() (string, error)
+	registry    *tool.Registry
+	log         *log.Logger
+}
+
+// options are the options in effect for one start.
+// They merge the command line and the workspace configuration.
+type options struct {
+	workspaceDir string
+	baseImage    string
+	autoUpdate   bool
+	mounts       []mount.Mount
+	rebuildLevel imagebuilder.RebuildLevel
+	noRun        bool
+	args         []string
 }
 
 // Main runs curb with the command-line arguments args. It returns the exit code.
@@ -43,11 +65,13 @@ func Main(args []string) int {
 		return 1
 	}
 	a := &app{
-		workDir:  workDir,
-		stdout:   os.Stdout,
-		stderr:   os.Stderr,
-		registry: registry,
-		log:      logger,
+		getenv:      os.Getenv,
+		workDir:     workDir,
+		stdout:      os.Stdout,
+		stderr:      os.Stderr,
+		currentUser: currentUserName,
+		registry:    registry,
+		log:         logger,
 	}
 	return a.run(args)
 }
@@ -62,9 +86,11 @@ func newLogger(w io.Writer) *log.Logger {
 	return log.New(w, programName+": ", 0)
 }
 
-// logError writes err to l as one message.
+// logError writes each line of err to l as one message.
 func logError(l *log.Logger, err error) {
-	l.Print(err)
+	for line := range strings.SplitSeq(err.Error(), "\n") {
+		l.Print(line)
+	}
 }
 
 // run runs curb with the command-line arguments args. It returns the exit code.
@@ -89,6 +115,8 @@ func (a *app) runCommand(args []string) error {
 		a.runVersionCommand()
 	case initCommand:
 		return a.runInitCommand(opts.init)
+	case toolCommand:
+		return a.runToolCommand(opts.tool)
 	}
 	return nil
 }
@@ -115,6 +143,80 @@ func (a *app) runInitCommand(opts initOptions) error {
 	}
 	a.log.Printf("created %s", configPath)
 	return nil
+}
+
+// runToolCommand starts the tool opts.name with opts. The name must be in the registry.
+// The options override the configuration files.
+// It returns the first error in the configuration files or the mounts.
+func (a *app) runToolCommand(opts toolOptions) error {
+	t, _ := a.registry.Find(opts.name)
+	hostHomeDir, err := hostHomeDir(a.getenv)
+	if err != nil {
+		return err
+	}
+	userName, err := a.currentUser()
+	if err != nil {
+		return err
+	}
+	workspaceConfig, err := config.Read(hostHomeDir, opts.workspaceDir)
+	if err != nil {
+		return err
+	}
+	o := mergeOptions(opts, workspaceConfig)
+	return mount.CheckMounts(o.mounts, o.workspaceDir, joinPaths(containerHomeDir(userName), t.ProtectedPaths()))
+}
+
+// hostHomeDir returns the home directory that $HOME names. getenv reads the environment.
+func hostHomeDir(getenv func(string) string) (string, error) {
+	hostHomeDir := getenv("HOME")
+	if hostHomeDir == "" {
+		return "", errors.New("cannot find the home directory: $HOME is not set")
+	}
+	return hostHomeDir, nil
+}
+
+// currentUserName returns the name of the current user.
+func currentUserName() (string, error) {
+	u, err := user.Current()
+	if err != nil {
+		return "", fmt.Errorf("cannot find the user name: %w", err)
+	}
+	return u.Username, nil
+}
+
+// mergeOptions returns the options in effect. An option on the command line wins.
+// The mounts add up. The mounts of the configuration come first.
+func mergeOptions(opts toolOptions, workspaceConfig config.Config) options {
+	o := options{
+		workspaceDir: opts.workspaceDir,
+		baseImage:    workspaceConfig.BaseImage,
+		autoUpdate:   workspaceConfig.AutoUpdate,
+		mounts:       slices.Concat(workspaceConfig.Mounts, opts.mounts),
+		rebuildLevel: opts.rebuildLevel,
+		noRun:        opts.noRun,
+		args:         opts.args,
+	}
+	if opts.baseImage != "" {
+		o.baseImage = opts.baseImage
+	}
+	if opts.noAutoUpdate {
+		o.autoUpdate = false
+	}
+	return o
+}
+
+// containerHomeDir returns the home of the container user.
+func containerHomeDir(user string) string {
+	return path.Join("/home", user)
+}
+
+// joinPaths returns each of relPaths joined with baseDir.
+func joinPaths(baseDir string, relPaths []string) []string {
+	paths := make([]string, 0, len(relPaths))
+	for _, p := range relPaths {
+		paths = append(paths, path.Join(baseDir, p))
+	}
+	return paths
 }
 
 // printError prints err to stderr. A usageError adds the usage text.

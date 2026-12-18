@@ -6,9 +6,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/sekogan/curb/internal/config"
+	"github.com/sekogan/curb/internal/imagebuilder"
+	"github.com/sekogan/curb/internal/mount"
 	"github.com/sekogan/curb/internal/tool"
 )
 
@@ -17,22 +21,54 @@ type runResult struct {
 	stdout, stderr string
 }
 
-// newTestApp returns an app in workDir.
-func newTestApp(t *testing.T, workDir string) *app {
+type testDirs struct {
+	hostHomeDir, workspaceDir string
+}
+
+func (d testDirs) app(t *testing.T) *app {
+	t.Helper()
+	return newTestApp(t, d.workspaceDir, map[string]string{"HOME": d.hostHomeDir})
+}
+
+func (d testDirs) expandDirs(s string) string {
+	return strings.NewReplacer("{home}", d.hostHomeDir, "{workspace}", d.workspaceDir).Replace(s)
+}
+
+// newTestApp returns an app in workDir with the environment env and the user dev.
+func newTestApp(t *testing.T, workDir string, env map[string]string) *app {
 	t.Helper()
 	stderr := &bytes.Buffer{}
 	return &app{
-		workDir:  workDir,
-		stdout:   &bytes.Buffer{},
-		stderr:   stderr,
-		registry: newTestRegistry(t),
-		log:      newLogger(stderr),
+		getenv:      envOf(env),
+		workDir:     workDir,
+		stdout:      &bytes.Buffer{},
+		stderr:      stderr,
+		currentUser: func() (string, error) { return "dev", nil },
+		registry:    newTestRegistry(t),
+		log:         newLogger(stderr),
 	}
+}
+
+// envOf returns a getenv that reads the variables in vars.
+func envOf(vars map[string]string) func(string) string {
+	return func(name string) string { return vars[name] }
+}
+
+func newTestDirs(t *testing.T, userFile, workspaceFile string) testDirs {
+	t.Helper()
+	d := testDirs{hostHomeDir: physicalPath(t, t.TempDir()), workspaceDir: physicalPath(t, t.TempDir())}
+	if userFile != "" {
+		writeTestFile(t, filepath.Join(d.hostHomeDir, ".config", "curb.yaml"), userFile)
+	}
+	if workspaceFile != "" {
+		writeTestFile(t, filepath.Join(d.workspaceDir, "curb.yaml"), workspaceFile)
+	}
+	return d
 }
 
 func runInDir(t *testing.T, workDir string, args ...string) runResult {
 	t.Helper()
-	a := newTestApp(t, workDir)
+	a := newTestApp(t, workDir, map[string]string{"HOME": t.TempDir()})
 	code := a.run(args)
 	return runResult{code, a.stdout.(*bytes.Buffer).String(), a.stderr.(*bytes.Buffer).String()}
 }
@@ -44,6 +80,19 @@ func newTestRegistry(t *testing.T) *tool.Registry {
 		t.Fatal(err)
 	}
 	return registry
+}
+
+func mergeTestOptions(t *testing.T, a *app, args ...string) options {
+	t.Helper()
+	opts, err := parseCommandLine(append([]string{"claude"}, args...), a.workDir, a.registry.Names())
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspaceConfig, err := config.Read(a.getenv("HOME"), opts.tool.workspaceDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mergeOptions(opts.tool, workspaceConfig)
 }
 
 func usageText(t *testing.T) string {
@@ -198,11 +247,309 @@ func TestInitFailsInMissingDir(t *testing.T) {
 	}
 }
 
+func TestToolCommandErrorOrder(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name          string
+		userFile      string
+		workspaceFile string
+		args          []string
+		want          string
+	}{
+		{
+			"options before rebuild level",
+			"bogus: 1\n", "bogus: 2\n",
+			[]string{"-m", "a:b", "--rebuild=x", "--bogus", "-C", "missing"},
+			"unknown option: --bogus",
+		},
+		{
+			"missing -C directory at once",
+			"bogus: 1\n", "bogus: 2\n",
+			[]string{"--rebuild=x", "-C", "missing", "--bogus"},
+			"-C missing: no such file or directory",
+		},
+		{
+			"rebuild level before mount specs",
+			"bogus: 1\n", "bogus: 2\n",
+			[]string{"--rebuild=x", "-m", "a:b"},
+			"invalid rebuild level 'x': expected tool, curb or base",
+		},
+		{
+			"flag mount specs before files",
+			"bogus: 1\n", "bogus: 2\n",
+			[]string{"-m", "a:b", "-C", "/"},
+			"invalid mount spec 'a:b': 'b' is neither an absolute DEST nor ro/rw",
+		},
+		{
+			"user file before workspace file",
+			"bogus: 1\n", "bogus: 2\n",
+			nil,
+			"{home}/.config/curb.yaml: line 1: unknown key 'bogus'",
+		},
+		{
+			"workspace file before mount checks",
+			"mounts: [/etc]\n", "bogus: 2\nauto-update: maybe\n",
+			nil,
+			"{workspace}/curb.yaml: line 1: unknown key 'bogus'\n" +
+				"{workspace}/curb.yaml: line 2: auto-update must be true or false",
+		},
+		{
+			"value errors before mount specs of a file",
+			"", "auto-update: maybe\nmounts: [c:d]\n",
+			nil,
+			"{workspace}/curb.yaml: line 1: auto-update must be true or false",
+		},
+		{
+			"mount spec of a file",
+			"", "mounts: [c:d]\n",
+			nil,
+			"{workspace}/curb.yaml: invalid mount spec 'c:d': 'd' is neither an absolute DEST nor ro/rw",
+		},
+		{
+			"file mounts before flag mounts",
+			"mounts: [/etc]\n", "",
+			[]string{"-m", "/usr"},
+			"cannot mount '/etc': '/etc' is a protected path",
+		},
+		{
+			"default DEST before workspace",
+			"", "",
+			[]string{"-m", "/etc", "-C", "/"},
+			"cannot mount '/etc': '/etc' is a protected path",
+		},
+		{
+			"workspace",
+			"", "",
+			[]string{"-C", "/"},
+			"cannot use '/' as the workspace: '/' hides '/home/dev/.claude.json'",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			d := newTestDirs(t, tt.userFile, tt.workspaceFile)
+			err := d.app(t).runCommand(append([]string{"claude"}, tt.args...))
+			if want := d.expandDirs(tt.want); err == nil || err.Error() != want {
+				t.Errorf("runCommand(claude %q) error = %v, want %q", tt.args, err, want)
+			}
+		})
+	}
+}
+
+func TestToolCommandChecksHomeAndUserAfterCommandLine(t *testing.T) {
+	t.Parallel()
+	d := newTestDirs(t, "bogus: 1\n", "")
+	a := newTestApp(t, d.workspaceDir, map[string]string{})
+	if err := a.runCommand([]string{"claude", "--bogus"}); err == nil || err.Error() != "unknown option: --bogus" {
+		t.Errorf("tool command without home error = %v, want the option error", err)
+	}
+	if err := a.runCommand([]string{"claude"}); err == nil || err.Error() != "cannot find the home directory: $HOME is not set" {
+		t.Errorf("tool command without home error = %v", err)
+	}
+	a = d.app(t)
+	errNoUser := errors.New("cannot find the user name")
+	a.currentUser = func() (string, error) { return "", errNoUser }
+	if err := a.runCommand([]string{"claude"}); !errors.Is(err, errNoUser) {
+		t.Errorf("tool command without user error = %v, want %v", err, errNoUser)
+	}
+}
+
+func TestHostHomeDir(t *testing.T) {
+	t.Parallel()
+	if hostHomeDir, err := hostHomeDir(envOf(nil)); err == nil || err.Error() != "cannot find the home directory: $HOME is not set" {
+		t.Errorf("hostHomeDir without HOME = %q, %v, want the missing home error", hostHomeDir, err)
+	}
+	if hostHomeDir, err := hostHomeDir(envOf(map[string]string{"HOME": "/h"})); hostHomeDir != "/h" || err != nil {
+		t.Errorf("hostHomeDir = %q, %v, want /h", hostHomeDir, err)
+	}
+}
+
+func TestCurrentUserName(t *testing.T) {
+	t.Parallel()
+	if name, err := currentUserName(); name == "" || err != nil {
+		t.Errorf("currentUserName = %q, %v, want a name", name, err)
+	}
+}
+
+func TestMergeOptions(t *testing.T) {
+	t.Parallel()
+	fileMount := mount.Mount{HostPath: "/f", ContainerPath: "/f"}
+	flagMount := mount.Mount{HostPath: "/m", ContainerPath: "/m"}
+	workspaceConfig := config.Config{BaseImage: "file:1", AutoUpdate: true, Mounts: []mount.Mount{fileMount}}
+	tests := []struct {
+		name string
+		opts toolOptions
+		want options
+	}{
+		{
+			"configuration without options",
+			toolOptions{workspaceDir: "/w"},
+			options{workspaceDir: "/w", baseImage: "file:1", autoUpdate: true, mounts: []mount.Mount{fileMount}},
+		},
+		{
+			"options win and mounts add up",
+			toolOptions{
+				name: "claude", workspaceDir: "/w", baseImage: "flag:1", mounts: []mount.Mount{flagMount},
+				rebuildLevel: imagebuilder.RebuildCommon, noRun: true, noAutoUpdate: true, args: []string{"-x"},
+			},
+			options{
+				workspaceDir: "/w", baseImage: "flag:1", mounts: []mount.Mount{fileMount, flagMount},
+				rebuildLevel: imagebuilder.RebuildCommon, noRun: true, args: []string{"-x"},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := mergeOptions(tt.opts, workspaceConfig); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("mergeOptions = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestMergedOptionsPrecedence(t *testing.T) {
+	t.Parallel()
+	const userFile = "base-image: fedora:41\nauto-update: false\nmounts: [a]\n"
+	tests := []struct {
+		name          string
+		userFile      string
+		workspaceFile string
+		args          []string
+		wantBase      string
+		wantUpdate    bool
+		wantMounts    []string
+	}{
+		{"defaults", "", "", nil, "node:lts-slim", true, nil},
+		{"user file", userFile, "", nil, "fedora:41", false, []string{"{workspace}/a"}},
+		{
+			"workspace file over user file",
+			userFile, "base-image: ubuntu:24.04\nauto-update: true\nmounts: [b:rw]\n", nil,
+			"ubuntu:24.04", true, []string{"{workspace}/a", "{workspace}/b"},
+		},
+		{"empty workspace mounts keep user mounts", userFile, "mounts: []\n", nil, "fedora:41", false, []string{"{workspace}/a"}},
+		{
+			"flags last",
+			userFile, "auto-update: true\nmounts: [b]\n",
+			[]string{"-m", "c", "-b", "debian:12", "--no-auto-update", "--mount", "{home}/h"},
+			"debian:12", false, []string{"{workspace}/a", "{workspace}/b", "{workspace}/c", "{home}/h"},
+		},
+		{"home in user file", "mounts: [~/h]\n", "", nil, "node:lts-slim", true, []string{"{home}/h"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			d := newTestDirs(t, tt.userFile, tt.workspaceFile)
+			makeDirs(t, d.workspaceDir, "a", "b", "c")
+			makeDirs(t, d.hostHomeDir, "h")
+			var args []string
+			for _, a := range tt.args {
+				args = append(args, d.expandDirs(a))
+			}
+			o := mergeTestOptions(t, d.app(t), args...)
+			if o.baseImage != tt.wantBase {
+				t.Errorf("baseImage = %q, want %q", o.baseImage, tt.wantBase)
+			}
+			if o.autoUpdate != tt.wantUpdate {
+				t.Errorf("autoUpdate = %v, want %v", o.autoUpdate, tt.wantUpdate)
+			}
+			var got, want []string
+			for _, m := range o.mounts {
+				got = append(got, m.HostPath)
+			}
+			for _, m := range tt.wantMounts {
+				want = append(want, d.expandDirs(m))
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("mounts = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestMergedOptionsWorkspaceConfigFromFinalDirectory(t *testing.T) {
+	t.Parallel()
+	d := newTestDirs(t, "base-image: user:1\n", "base-image: start:1\n")
+	writeTestFile(t, filepath.Join(d.workspaceDir, "sub", ".config", "curb.yaml"), "base-image: sub:1\n")
+	o := mergeTestOptions(t, d.app(t), "-C", "sub")
+	if o.baseImage != "sub:1" {
+		t.Errorf("baseImage = %q, want sub:1", o.baseImage)
+	}
+	if got, want := o.workspaceDir, filepath.Join(d.workspaceDir, "sub"); got != want {
+		t.Errorf("workspace = %q, want %q", got, want)
+	}
+}
+
+func TestMergedOptionsUsePhysicalWorkspace(t *testing.T) {
+	t.Parallel()
+	d := newTestDirs(t, "", "")
+	makeDirs(t, d.workspaceDir, "real/src")
+	if err := os.Symlink("real", filepath.Join(d.workspaceDir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	o := mergeTestOptions(t, d.app(t), "-C", "link", "-m", "src")
+	realDir := filepath.Join(d.workspaceDir, "real")
+	if o.workspaceDir != realDir {
+		t.Errorf("workspace = %q, want %q", o.workspaceDir, realDir)
+	}
+	srcDir := filepath.Join(realDir, "src")
+	want := []mount.Mount{{HostPath: srcDir, ContainerPath: srcDir, Relabel: true}}
+	if !reflect.DeepEqual(o.mounts, want) {
+		t.Errorf("mounts = %+v, want %+v", o.mounts, want)
+	}
+}
+
+func TestMergedOptionsKeepExplicitDest(t *testing.T) {
+	t.Parallel()
+	d := newTestDirs(t, "", "")
+	makeDirs(t, d.workspaceDir, "a")
+	o := mergeTestOptions(t, d.app(t), "-m", "a:/usr:rw")
+	want := []mount.Mount{{HostPath: filepath.Join(d.workspaceDir, "a"), ContainerPath: "/usr", RW: true, Relabel: true}}
+	if !reflect.DeepEqual(o.mounts, want) {
+		t.Errorf("mounts = %+v, want %+v", o.mounts, want)
+	}
+}
+
+func TestMergedOptionsFromCommandLine(t *testing.T) {
+	t.Parallel()
+	d := newTestDirs(t, "", "")
+	o := mergeTestOptions(t, d.app(t), "--rebuild=curb", "--no-run", "--", "-x", "y")
+	want := options{
+		workspaceDir: d.workspaceDir,
+		baseImage:    "node:lts-slim",
+		autoUpdate:   true,
+		rebuildLevel: imagebuilder.RebuildCommon,
+		noRun:        true,
+		args:         []string{"-x", "y"},
+	}
+	if !reflect.DeepEqual(o, want) {
+		t.Errorf("options = %+v, want %+v", o, want)
+	}
+}
+
+func TestRunPrintsMountErrorOnOneLine(t *testing.T) {
+	t.Parallel()
+	got := runInDir(t, t.TempDir(), "claude", "-m", "/etc:rw")
+	want := runResult{1, "", "curb: cannot mount '/etc': '/etc' is a protected path\n"}
+	if got != want {
+		t.Errorf("run = %+v, want %+v", got, want)
+	}
+}
+
 func TestLogErrorPrintsPrefix(t *testing.T) {
 	t.Parallel()
 	var b bytes.Buffer
 	logError(newLogger(&b), errors.New("boom"))
 	if got, want := b.String(), "curb: boom\n"; got != want {
+		t.Errorf("logError wrote %q, want %q", got, want)
+	}
+}
+
+func TestLogErrorPrefixesEachLine(t *testing.T) {
+	t.Parallel()
+	var b bytes.Buffer
+	logError(newLogger(&b), errors.Join(errors.New("one"), errors.New("two")))
+	if got, want := b.String(), "curb: one\ncurb: two\n"; got != want {
 		t.Errorf("logError wrote %q, want %q", got, want)
 	}
 }
@@ -221,11 +568,50 @@ func TestPrintErrorPrintsUsageOnlyForUsageErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			a := newTestApp(t, "")
+			a := newTestApp(t, "", nil)
 			a.printError(tt.err)
 			if got := (runResult{0, a.stdout.(*bytes.Buffer).String(), a.stderr.(*bytes.Buffer).String()}); got != (runResult{0, "", tt.want}) {
 				t.Errorf("printError(%v) wrote %+v, want stderr %q", tt.err, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestJoinPaths(t *testing.T) {
+	t.Parallel()
+	got := joinPaths("/home/dev", []string{".tool.json", ".config/tool", "dir/"})
+	want := []string{"/home/dev/.tool.json", "/home/dev/.config/tool", "/home/dev/dir"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("joinPaths = %q, want %q", got, want)
+	}
+}
+
+func TestJoinPathsOfNone(t *testing.T) {
+	t.Parallel()
+	if got := joinPaths("/home/dev", nil); len(got) != 0 {
+		t.Errorf("joinPaths of none = %q, want none", got)
+	}
+}
+
+func TestToolCommandProtectsToolHomePaths(t *testing.T) {
+	t.Parallel()
+	d := newTestDirs(t, "", "")
+	makeDirs(t, d.workspaceDir, "data")
+	dataDir := filepath.Join(d.workspaceDir, "data")
+	registry, err := tool.NewRegistry(tool.Spec{
+		Name:               "demo",
+		ImagePaths:         []string{"../.." + dataDir},
+		LatestVersionURL:   "http://127.0.0.1/",
+		ParseLatestVersion: func(body []byte) (string, error) { return string(body), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := d.app(t)
+	a.registry = registry
+	err = a.runCommand([]string{"demo", "-m", "data", "--no-run"})
+	want := "cannot mount '" + dataDir + "': '" + dataDir + "' is a protected path"
+	if err == nil || err.Error() != want {
+		t.Errorf("runCommand(demo) error = %v, want %q", err, want)
 	}
 }
