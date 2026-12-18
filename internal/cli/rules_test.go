@@ -2,6 +2,9 @@ package cli
 
 import (
 	"bufio"
+	"errors"
+	"go/ast"
+	"go/build"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -11,6 +14,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/sekogan/curb/internal/tool"
+	"github.com/sekogan/curb/internal/tool/claude"
+	"github.com/sekogan/curb/internal/tool/copilot"
 )
 
 const modulePath = "github.com/sekogan/curb"
@@ -103,38 +110,25 @@ func splitList(s string) []string {
 func readModuleImports(t *testing.T, rootDir string) map[string][]string {
 	t.Helper()
 	imports := map[string][]string{}
-	fset := token.NewFileSet()
 	err := filepath.WalkDir(rootDir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
+		if err != nil || !d.IsDir() {
 			return err
 		}
-		if d.IsDir() {
-			if p != rootDir && isSkippedDir(p, d.Name()) {
-				return filepath.SkipDir
-			}
+		if p != rootDir && isSkippedDir(p, d.Name()) {
+			return filepath.SkipDir
+		}
+		pkg, err := build.ImportDir(p, 0)
+		if _, ok := errors.AsType[*build.NoGoError](err); ok {
 			return nil
 		}
-		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
-			return nil
-		}
-		file, err := parser.ParseFile(fset, p, nil, parser.ImportsOnly)
 		if err != nil {
 			return err
 		}
-		relDir, err := filepath.Rel(rootDir, filepath.Dir(p))
+		relDir, err := filepath.Rel(rootDir, p)
 		if err != nil {
 			return err
 		}
-		pkg := packageName(relDir)
-		paths := imports[pkg]
-		for _, spec := range file.Imports {
-			imp, err := strconv.Unquote(spec.Path.Value)
-			if err != nil {
-				return err
-			}
-			paths = append(paths, imp)
-		}
-		imports[pkg] = paths
+		imports[packageName(relDir)] = pkg.Imports
 		return nil
 	})
 	if err != nil {
@@ -166,4 +160,139 @@ func modulePackageName(imp string) (string, bool) {
 func isStandardLibrary(imp string) bool {
 	first, _, _ := strings.Cut(imp, "/")
 	return !strings.Contains(first, ".")
+}
+
+func newTestRegistry(t *testing.T) *tool.Registry {
+	t.Helper()
+	registry, err := tool.NewRegistry(claude.Spec(), copilot.Spec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return registry
+}
+
+func TestToolDockerfilesFollowTheContract(t *testing.T) {
+	t.Parallel()
+	for _, tl := range newTestRegistry(t).All() {
+		lines := strings.Split(tl.Dockerfile(), "\n")
+		for _, want := range []string{
+			"ARG COMMON_IMAGE=curb-common:latest",
+			"FROM ${COMMON_IMAGE}",
+			"ARG USER_NAME=user",
+			"ARG TOOL_VERSION",
+		} {
+			if !slices.Contains(lines, want) {
+				t.Errorf("%s Dockerfile has no line %q", tl.Name(), want)
+			}
+		}
+	}
+}
+
+func TestToolNamesStayInToolPackages(t *testing.T) {
+	t.Parallel()
+	var names, toolDirs []string
+	for _, tl := range newTestRegistry(t).All() {
+		names = append(names, strings.ToLower(tl.Name()))
+		toolDirs = append(toolDirs, filepath.Join(moduleRootDir, "internal", "tool", tl.Name()))
+	}
+	cliDir := filepath.Join(moduleRootDir, "internal", "cli")
+	internalDir := filepath.Join(moduleRootDir, "internal") + string(filepath.Separator)
+	scanned := 0
+	err := filepath.WalkDir(moduleRootDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if p != moduleRootDir && (isSkippedDir(p, d.Name()) || slices.Contains(toolDirs, p)) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		var texts []sourceText
+		switch {
+		case strings.HasSuffix(p, "_test.go"):
+			return nil
+		case strings.HasSuffix(p, ".go"):
+			texts, err = goSourceTexts(p, filepath.Dir(p) == cliDir, names)
+		case strings.HasPrefix(p, internalDir):
+			texts, err = fileLines(p)
+		default:
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		scanned++
+		for _, text := range texts {
+			lower := strings.ToLower(text.text)
+			for _, name := range names {
+				if strings.Contains(lower, name) {
+					t.Errorf("%s: %s %q names tool %s", text.pos, text.kind, text.text, name)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scanned == 0 {
+		t.Fatal("found no files")
+	}
+}
+
+type sourceText struct {
+	pos, kind, text string
+}
+
+func goSourceTexts(path string, isCLI bool, names []string) ([]sourceText, error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
+	if err != nil {
+		return nil, err
+	}
+	var texts []sourceText
+	add := func(pos token.Pos, kind, text string) {
+		texts = append(texts, sourceText{fset.Position(pos).String(), kind, text})
+	}
+	for _, group := range file.Comments {
+		for _, c := range group.List {
+			add(c.Pos(), "comment", c.Text)
+		}
+	}
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.ImportSpec:
+			return !isCLI
+		case *ast.SelectorExpr:
+			if isCLI && isSpecCall(n, names) {
+				return false
+			}
+		case *ast.Ident:
+			add(n.Pos(), "identifier", n.Name)
+		case *ast.BasicLit:
+			if n.Kind == token.STRING || n.Kind == token.CHAR {
+				add(n.Pos(), "literal", n.Value)
+			}
+		}
+		return true
+	})
+	return texts, nil
+}
+
+func isSpecCall(sel *ast.SelectorExpr, names []string) bool {
+	pkg, ok := sel.X.(*ast.Ident)
+	return ok && sel.Sel.Name == "Spec" && slices.Contains(names, pkg.Name)
+}
+
+func fileLines(path string) ([]sourceText, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var texts []sourceText
+	for i, line := range strings.Split(string(data), "\n") {
+		texts = append(texts, sourceText{path + ":" + strconv.Itoa(i+1), "line", line})
+	}
+	return texts, nil
 }
