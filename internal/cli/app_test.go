@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -69,6 +70,7 @@ func newTestApp(t *testing.T, workDir string, env map[string]string) *app {
 		currentUser:   func() (string, error) { return "dev", nil },
 		registry:      newTestRegistry(t),
 		log:           newLogger(stderr),
+		waitForEnter:  func() { t.Error("unexpected wait for Enter") },
 	}
 }
 
@@ -179,6 +181,15 @@ func makeDirs(t *testing.T, rootDir string, relDirs ...string) {
 func pathExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
+}
+
+func newExitError(t *testing.T, code int) error {
+	t.Helper()
+	err := exec.Command("sh", "-c", fmt.Sprintf("exit %d", code)).Run()
+	if _, ok := errors.AsType[*exec.ExitError](err); !ok {
+		t.Fatalf("sh: got %v, want an exit error", err)
+	}
+	return err
 }
 
 func TestRunCommandLine(t *testing.T) {
@@ -625,6 +636,7 @@ func TestPrintErrorPrintsUsageOnlyForUsageErrors(t *testing.T) {
 	}{
 		{"usage", usageError("bad"), "curb: bad\n" + usage},
 		{"other", &exec.Error{Name: "podman", Err: exec.ErrNotFound}, "curb: exec: \"podman\": executable file not found in $PATH\n"},
+		{"interrupted", fmt.Errorf("%w: %w", errInterrupted, errors.New("killed")), ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -633,6 +645,30 @@ func TestPrintErrorPrintsUsageOnlyForUsageErrors(t *testing.T) {
 			a.printError(tt.err)
 			if got := (runResult{0, a.stdout.(*syncBuffer).String(), a.stderr.(*syncBuffer).String()}); got != (runResult{0, "", tt.want}) {
 				t.Errorf("printError(%v) wrote %+v, want stderr %q", tt.err, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestExitCode(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"plain error", errors.New("bad"), 1},
+		{"usage error", usageError("bad"), 1},
+		{"exit error", newExitError(t, 7), 7},
+		{"joined exit error", errors.Join(errors.New("bad"), newExitError(t, 2)), 2},
+		{"interrupted", fmt.Errorf("%w: %w", errInterrupted, errors.New("killed")), exitInterrupted},
+		{"interrupted exit error", fmt.Errorf("%w: %w", errInterrupted, newExitError(t, 2)), exitInterrupted},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := exitCode(tt.err); got != tt.want {
+				t.Errorf("exitCode(%v) = %d, want %d", tt.err, got, tt.want)
 			}
 		})
 	}
@@ -647,8 +683,8 @@ func TestRunStopsAtFailedImageCheck(t *testing.T) {
 	if err := os.WriteFile(a.podmanCommand, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if code := a.run([]string{"claude", "--no-run"}); code != 1 {
-		t.Errorf("run = %d, want 1", code)
+	if code := a.run([]string{"claude", "--no-run"}); code != 125 {
+		t.Errorf("run = %d, want 125", code)
 	}
 	stderr := a.stderr.(*syncBuffer).String()
 	if !strings.HasPrefix(stderr, "curb: podman image exists ") || !strings.HasSuffix(stderr, ": exit status 125: cannot read the image store\n") {
@@ -727,6 +763,33 @@ func TestToolCommandChecksPodmanAfterMounts(t *testing.T) {
 	}
 	if pathExists(filepath.Join(d.hostHomeDir, ".claude")) {
 		t.Error("a start without podman created the tool paths")
+	}
+}
+
+func TestWaitForEnterKeySkipsNonTerminal(t *testing.T) {
+	t.Parallel()
+	file, err := os.Create(filepath.Join(t.TempDir(), "stdin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	pipeReader, pipeWriter, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pipeReader.Close()
+	defer pipeWriter.Close()
+	for _, in := range []*os.File{file, null, pipeReader, nil} {
+		var stderr syncBuffer
+		waitForEnterKey(in, newLogger(&stderr))
+		if got := stderr.String(); got != "" {
+			t.Errorf("stderr = %q, want nothing", got)
+		}
 	}
 }
 

@@ -2,6 +2,7 @@ package imagebuilder
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"log"
@@ -26,12 +27,14 @@ type fakeBuild struct {
 }
 
 type fakeEngine struct {
-	mu       sync.Mutex
-	images   map[string]string
-	builds   []fakeBuild
-	prunes   int
-	pruneErr error
-	buildErr error
+	mu        sync.Mutex
+	images    map[string]string
+	builds    []fakeBuild
+	prunes    int
+	existsErr error
+	pruneErr  error
+	buildErr  error
+	labelErr  error
 }
 
 func newFakeEngine(images map[string]string) *fakeEngine {
@@ -41,6 +44,9 @@ func newFakeEngine(images map[string]string) *fakeEngine {
 func (e *fakeEngine) ImageExists(_ context.Context, name string) (bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.existsErr != nil {
+		return false, e.existsErr
+	}
 	_, ok := e.images[name]
 	return ok, nil
 }
@@ -48,6 +54,9 @@ func (e *fakeEngine) ImageExists(_ context.Context, name string) (bool, error) {
 func (e *fakeEngine) ReadImageLabel(_ context.Context, name, key string) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.labelErr != nil {
+		return "", e.labelErr
+	}
 	if key != "curb.version" {
 		return "", errors.New("unexpected label " + key)
 	}
@@ -266,7 +275,7 @@ func TestImageSteps(t *testing.T) {
 			autoUpdate: true,
 			tool:       offline,
 			wantPlan:   Plan{updatesTool: true},
-			wantErr:    errCheck,
+			wantErr:    UpdateCheckError{errOffline},
 		},
 		{
 			name:       "failed prune goes on",
@@ -331,6 +340,62 @@ func TestFailedBuildSkipsPrune(t *testing.T) {
 	}
 	if _, prunes := e.buildsAndPrunes(); prunes != 0 {
 		t.Errorf("prunes %d, want 0", prunes)
+	}
+}
+
+func TestErrorTypes(t *testing.T) {
+	t.Parallel()
+	failed := errors.New("failed")
+	stale := map[string]string{testCommonImage: "", testToolImage: "1.0.0"}
+	tests := []struct {
+		name                 string
+		images               map[string]string
+		tool                 Tool
+		existsErr            error
+		labelErr             error
+		buildErr             error
+		build, check, update bool
+	}{
+		{name: "failed image read", images: stale, existsErr: failed},
+		{name: "failed check", images: stale, tool: offline, check: true},
+		{name: "failed label read", images: stale, labelErr: failed, update: true},
+		{name: "failed update build", images: stale, buildErr: failed, build: true, update: true},
+		{name: "failed first build", images: map[string]string{testCommonImage: ""}, buildErr: failed, build: true},
+		{name: "failed common build", images: map[string]string{}, buildErr: failed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := newFakeEngine(tt.images)
+			e.existsErr = tt.existsErr
+			e.labelErr = tt.labelErr
+			e.buildErr = tt.buildErr
+			b, _ := newDemoBuilder(t, e)
+			if tt.tool != nil {
+				b.tool = tt.tool
+			}
+			_, err := planAndBuildImages(context.Background(), b)
+			if wantCause := cmp.Or(tt.existsErr, tt.labelErr, tt.buildErr, errOffline); !errors.Is(err, wantCause) {
+				t.Fatalf("error %v, want %v", err, wantCause)
+			}
+			_, isBuild := errors.AsType[BuildError](err)
+			_, isCheck := errors.AsType[UpdateCheckError](err)
+			_, isUpdate := errors.AsType[UpdateError](err)
+			got := []bool{isBuild, isCheck, isUpdate}
+			if want := []bool{tt.build, tt.check, tt.update}; !reflect.DeepEqual(got, want) {
+				t.Errorf("build, check and update error = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestErrorTextIsTheCause(t *testing.T) {
+	t.Parallel()
+	cause := errors.New("no space")
+	for _, err := range []error{BuildError{cause}, UpdateCheckError{cause}, UpdateError{BuildError{cause}}} {
+		if err.Error() != "no space" || !errors.Is(err, cause) {
+			t.Errorf("%#v: text %q, want the text of its cause", err, err)
+		}
 	}
 }
 

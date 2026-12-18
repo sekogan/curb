@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -45,6 +46,7 @@ type app struct {
 	currentUser   func() (string, error)
 	registry      *tool.Registry
 	log           *log.Logger
+	waitForEnter  func()
 }
 
 // options are the options in effect for one start.
@@ -65,12 +67,12 @@ func Main(args []string) int {
 	workDir, err := os.Getwd()
 	if err != nil {
 		logError(logger, fmt.Errorf("cannot find the working directory: %w", err))
-		return 1
+		return exitCode(err)
 	}
 	registry, err := newRegistry()
 	if err != nil {
 		logError(logger, err)
-		return 1
+		return exitCode(err)
 	}
 	a := &app{
 		getenv:        os.Getenv,
@@ -81,6 +83,7 @@ func Main(args []string) int {
 		currentUser:   currentUserName,
 		registry:      registry,
 		log:           logger,
+		waitForEnter:  func() { waitForEnterKey(os.Stdin, logger) },
 	}
 	return a.run(args)
 }
@@ -95,6 +98,27 @@ func newLogger(w io.Writer) *log.Logger {
 	return log.New(w, programName+": ", 0)
 }
 
+// waitForEnterKey asks on l for Enter and reads one line from in.
+// It does nothing when in is not a terminal.
+// Ctrl+C during the wait ends curb.
+func waitForEnterKey(in *os.File, l *log.Logger) {
+	if !isTerminal(in) {
+		return
+	}
+	l.Print("press Enter to go on")
+	_, _ = bufio.NewReader(in).ReadString('\n')
+}
+
+// isTerminal reports whether f is a character device other than /dev/null.
+func isTerminal(f *os.File) bool {
+	info, err := f.Stat()
+	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	null, err := os.Stat(os.DevNull)
+	return err != nil || !os.SameFile(info, null)
+}
+
 // logError writes each line of err to l as one message.
 func logError(l *log.Logger, err error) {
 	for line := range strings.SplitSeq(err.Error(), "\n") {
@@ -102,11 +126,24 @@ func logError(l *log.Logger, err error) {
 	}
 }
 
+// exitCode returns the exit code for err.
+// An interrupted image step gives exitInterrupted. A failed podman command gives its own exit code.
+// Any other error gives 1.
+func exitCode(err error) int {
+	if errors.Is(err, errInterrupted) {
+		return exitInterrupted
+	}
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() > 0 {
+		return exitErr.ExitCode()
+	}
+	return 1
+}
+
 // run runs curb with the command-line arguments args. It returns the exit code.
 func (a *app) run(args []string) int {
 	if err := a.runCommand(args); err != nil {
 		a.printError(err)
-		return 1
+		return exitCode(err)
 	}
 	return 0
 }
@@ -208,8 +245,9 @@ func (a *app) runToolCommand(opts toolOptions) error {
 	if err == nil {
 		err = builder.Build(ctx, plan)
 	}
+	err = markInterrupted(ctx, err)
 	stop()
-	if err != nil {
+	if err = a.handleImageBuildError(err, t.Name(), builder.ToolImageName(), o.noRun); err != nil {
 		return err
 	}
 	if o.noRun {
@@ -285,7 +323,11 @@ func joinPaths(baseDir string, relPaths []string) []string {
 }
 
 // printError prints err to stderr. A usageError adds the usage text.
+// An interrupted image step prints nothing.
 func (a *app) printError(err error) {
+	if errors.Is(err, errInterrupted) {
+		return
+	}
 	logError(a.log, err)
 	if _, ok := errors.AsType[usageError](err); ok {
 		writeUsage(a.stderr, a.registry)

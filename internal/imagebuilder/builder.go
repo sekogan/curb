@@ -5,14 +5,10 @@ package imagebuilder
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 
 	"github.com/sekogan/curb/internal/image"
 )
-
-// errCheck marks a failed check for a tool update.
-var errCheck = errors.New("cannot check for an update")
 
 // Tool is the part of a tool that the builder uses.
 type Tool interface {
@@ -84,7 +80,9 @@ func (b *Builder) ToolImageName() string {
 }
 
 // Plan decides what b must build. It reads the images and may fetch the latest tool version.
-// It locks nothing and builds nothing. An error wraps errCheck when the update check fails.
+// It locks nothing and builds nothing.
+// A failed version check of a tool image that exists returns an UpdateCheckError.
+// A failed read of its version returns an UpdateError.
 func (b *Builder) Plan(ctx context.Context) (Plan, error) {
 	var plan Plan
 	commonExists, err := b.commonImage.Exists(ctx)
@@ -108,11 +106,11 @@ func (b *Builder) Plan(ctx context.Context) (Plan, error) {
 	latest, err := b.tool.FetchLatestVersion(ctx)
 	plan.updatesTool = true
 	if err != nil {
-		return plan, fmt.Errorf("%w: %w", errCheck, err)
+		return plan, UpdateCheckError{err}
 	}
 	current, err := b.toolImage.ReadVersion(ctx)
 	if err != nil {
-		return plan, err
+		return plan, UpdateError{err}
 	}
 	plan.buildsTool = current != latest
 	plan.toolVersion = latest
@@ -121,17 +119,24 @@ func (b *Builder) Plan(ctx context.Context) (Plan, error) {
 
 // Build builds the images as plan says. It does nothing when plan builds no tool image.
 // It waits while another process holds the lock of an image.
+// A failed build of the tool image returns a BuildError.
+// Any error of an update comes back as an UpdateError.
 func (b *Builder) Build(ctx context.Context, plan Plan) error {
 	if !plan.buildsTool {
 		return nil
 	}
-	return b.buildUnderLocks(ctx, plan)
+	err := b.buildUnderLocks(ctx, plan)
+	if err != nil && plan.updatesTool {
+		return UpdateError{err}
+	}
+	return err
 }
 
 // buildUnderLocks carries out plan under the image locks.
 // It takes the lock of the lowest layer first.
 // It skips a build that another process finished meanwhile.
 // After a build it removes the old images.
+// A failed build of the tool image returns a BuildError.
 func (b *Builder) buildUnderLocks(ctx context.Context, plan Plan) error {
 	if plan.buildsCommon {
 		commonLock, err := b.lockImage(ctx, b.commonImage)
@@ -162,7 +167,7 @@ func (b *Builder) buildUnderLocks(ctx context.Context, plan Plan) error {
 	b.log.Printf("building %s image %s ...", b.tool.Name(), b.toolImage.Name())
 	err = b.toolImage.Build(ctx, plan.toolVersion, b.rebuildLevel >= RebuildTool)
 	if err != nil {
-		return err
+		return BuildError{err}
 	}
 	b.removeOldImages(ctx)
 	return nil
