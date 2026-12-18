@@ -7,14 +7,18 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/exec"
 	"os/user"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/sekogan/curb/internal/bindings"
 	"github.com/sekogan/curb/internal/config"
 	"github.com/sekogan/curb/internal/imagebuilder"
 	"github.com/sekogan/curb/internal/mount"
+	"github.com/sekogan/curb/internal/podman"
 	"github.com/sekogan/curb/internal/tool"
 	"github.com/sekogan/curb/internal/tool/claude"
 	"github.com/sekogan/curb/internal/tool/copilot"
@@ -28,15 +32,17 @@ const version = "2.0.0"
 
 // app is one curb process.
 // getenv returns the value of an environment variable, or "" when it is not set.
+// podmanCommand is the podman command. A name without a slash is looked up on PATH.
 // currentUser returns the name of the current user.
 type app struct {
-	getenv      func(string) string
-	workDir     string
-	stdout      io.Writer
-	stderr      io.Writer
-	currentUser func() (string, error)
-	registry    *tool.Registry
-	log         *log.Logger
+	getenv        func(string) string
+	workDir       string
+	stdout        io.Writer
+	stderr        io.Writer
+	podmanCommand string
+	currentUser   func() (string, error)
+	registry      *tool.Registry
+	log           *log.Logger
 }
 
 // options are the options in effect for one start.
@@ -65,13 +71,14 @@ func Main(args []string) int {
 		return 1
 	}
 	a := &app{
-		getenv:      os.Getenv,
-		workDir:     workDir,
-		stdout:      os.Stdout,
-		stderr:      os.Stderr,
-		currentUser: currentUserName,
-		registry:    registry,
-		log:         logger,
+		getenv:        os.Getenv,
+		workDir:       workDir,
+		stdout:        os.Stdout,
+		stderr:        os.Stderr,
+		podmanCommand: "podman",
+		currentUser:   currentUserName,
+		registry:      registry,
+		log:           logger,
 	}
 	return a.run(args)
 }
@@ -147,7 +154,7 @@ func (a *app) runInitCommand(opts initOptions) error {
 
 // runToolCommand starts the tool opts.name with opts. The name must be in the registry.
 // The options override the configuration files.
-// It returns the first error in the configuration files or the mounts.
+// It replaces curb with the container. It returns only on failure or for --no-run.
 func (a *app) runToolCommand(opts toolOptions) error {
 	t, _ := a.registry.Find(opts.name)
 	hostHomeDir, err := hostHomeDir(a.getenv)
@@ -163,7 +170,39 @@ func (a *app) runToolCommand(opts toolOptions) error {
 		return err
 	}
 	o := mergeOptions(opts, workspaceConfig)
-	return mount.CheckMounts(o.mounts, o.workspaceDir, joinPaths(containerHomeDir(userName), t.ProtectedPaths()))
+	containerHomeDir := containerHomeDir(userName)
+	b := bindings.New(bindings.Config{
+		ContainerHomeDir:  containerHomeDir,
+		HostHomeDir:       hostHomeDir,
+		WorkspaceDir:      o.workspaceDir,
+		Mounts:            o.mounts,
+		RequiredHomePaths: t.RequiredPaths(),
+		Getenv:            a.getenv,
+	})
+	protectedPaths := append(b.ProtectedPaths(), joinPaths(containerHomeDir, t.ProtectedPaths())...)
+	if err := mount.CheckMounts(o.mounts, o.workspaceDir, protectedPaths); err != nil {
+		return err
+	}
+	if o.noRun {
+		return nil
+	}
+	podmanPath, err := exec.LookPath(a.podmanCommand)
+	if err != nil {
+		return errors.New("cannot find podman on PATH")
+	}
+	if err := t.CreateRequiredPaths(hostHomeDir); err != nil {
+		return err
+	}
+	builder := imagebuilder.New(imagebuilder.Config{
+		Engine:    podman.CLI{BinPath: podmanPath},
+		LockDir:   lockDir(a.getenv, hostHomeDir),
+		BaseImage: o.baseImage,
+		User:      userName,
+		UID:       os.Getuid(),
+		GID:       os.Getgid(),
+		Tool:      t,
+	})
+	return podman.CLI{BinPath: podmanPath}.ExecRun(b.RunOptions(builder.ToolImageName(), o.args))
 }
 
 // hostHomeDir returns the home directory that $HOME names. getenv reads the environment.
@@ -182,6 +221,16 @@ func currentUserName() (string, error) {
 		return "", fmt.Errorf("cannot find the user name: %w", err)
 	}
 	return u.Username, nil
+}
+
+// lockDir returns the directory of the image locks under the home directory hostHomeDir.
+// It is $XDG_STATE_HOME/curb, or ~/.local/state/curb when XDG_STATE_HOME is not set.
+// getenv reads the environment.
+func lockDir(getenv func(string) string, hostHomeDir string) string {
+	if stateDir := getenv("XDG_STATE_HOME"); stateDir != "" {
+		return filepath.Join(stateDir, programName)
+	}
+	return filepath.Join(hostHomeDir, ".local", "state", programName)
 }
 
 // mergeOptions returns the options in effect. An option on the command line wins.

@@ -35,17 +35,19 @@ func (d testDirs) expandDirs(s string) string {
 }
 
 // newTestApp returns an app in workDir with the environment env and the user dev.
+// Its podman command names a missing file.
 func newTestApp(t *testing.T, workDir string, env map[string]string) *app {
 	t.Helper()
 	stderr := &bytes.Buffer{}
 	return &app{
-		getenv:      envOf(env),
-		workDir:     workDir,
-		stdout:      &bytes.Buffer{},
-		stderr:      stderr,
-		currentUser: func() (string, error) { return "dev", nil },
-		registry:    newTestRegistry(t),
-		log:         newLogger(stderr),
+		getenv:        envOf(env),
+		workDir:       workDir,
+		stdout:        &bytes.Buffer{},
+		stderr:        stderr,
+		podmanCommand: filepath.Join(t.TempDir(), "missing-podman"),
+		currentUser:   func() (string, error) { return "dev", nil },
+		registry:      newTestRegistry(t),
+		log:           newLogger(stderr),
 	}
 }
 
@@ -128,6 +130,11 @@ func makeDirs(t *testing.T, rootDir string, relDirs ...string) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func pathExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }
 
 func TestRunCommandLine(t *testing.T) {
@@ -321,7 +328,7 @@ func TestToolCommandErrorOrder(t *testing.T) {
 			"workspace",
 			"", "",
 			[]string{"-C", "/"},
-			"cannot use '/' as the workspace: '/' hides '/home/dev/.claude.json'",
+			"cannot use '/' as the workspace: '/' hides '/home/dev/.gitconfig'",
 		},
 	}
 	for _, tt := range tests {
@@ -368,6 +375,16 @@ func TestCurrentUserName(t *testing.T) {
 	t.Parallel()
 	if name, err := currentUserName(); name == "" || err != nil {
 		t.Errorf("currentUserName = %q, %v, want a name", name, err)
+	}
+}
+
+func TestLockDir(t *testing.T) {
+	t.Parallel()
+	if got, want := lockDir(envOf(nil), "/h"), "/h/.local/state/curb"; got != want {
+		t.Errorf("lockDir = %q, want %q", got, want)
+	}
+	if got, want := lockDir(envOf(map[string]string{"XDG_STATE_HOME": "/state"}), "/h"), "/state/curb"; got != want {
+		t.Errorf("lockDir with XDG_STATE_HOME = %q, want %q", got, want)
 	}
 }
 
@@ -574,6 +591,47 @@ func TestPrintErrorPrintsUsageOnlyForUsageErrors(t *testing.T) {
 				t.Errorf("printError(%v) wrote %+v, want stderr %q", tt.err, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestRunWithoutPodman(t *testing.T) {
+	t.Parallel()
+	usage := usageText(t)
+	tests := []struct {
+		name string
+		args []string
+		want func(workDir string) runResult
+	}{
+		{"help", []string{"--help"}, func(string) runResult { return runResult{0, usage, ""} }},
+		{"init", []string{"init"}, func(workDir string) runResult {
+			return runResult{0, "", "curb: created " + filepath.Join(workDir, "curb.yaml") + "\n"}
+		}},
+		{"tool", []string{"claude"}, func(string) runResult { return runResult{1, "", "curb: cannot find podman on PATH\n"} }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			workDir := physicalPath(t, t.TempDir())
+			if got, want := runInDir(t, workDir, tt.args...), tt.want(workDir); got != want {
+				t.Errorf("run(%q) = %+v, want %+v", tt.args, got, want)
+			}
+		})
+	}
+}
+
+func TestToolCommandChecksPodmanAfterMounts(t *testing.T) {
+	t.Parallel()
+	d := newTestDirs(t, "", "")
+	a := d.app(t)
+	want := "cannot mount '/etc': '/etc' is a protected path"
+	if err := a.runCommand([]string{"claude", "-m", "/etc"}); err == nil || err.Error() != want {
+		t.Errorf("tool command with a bad mount and no podman error = %v, want %q", err, want)
+	}
+	if err := a.runCommand([]string{"claude"}); err == nil || err.Error() != "cannot find podman on PATH" {
+		t.Errorf("tool command without podman error = %v, want the missing podman error", err)
+	}
+	if pathExists(filepath.Join(d.hostHomeDir, ".claude")) {
+		t.Error("a start without podman created the tool paths")
 	}
 }
 

@@ -21,13 +21,15 @@ The command sits in `cmd/curb`. All other packages sit under `internal/`.
 - `tool/claude` and `tool/copilot` each own the knowledge of one tool.
 - `image` owns the images, their names, labels and locks. The common image is the lower layer. Each tool image sits on top of it.
 - `imagebuilder` owns bringing the images of one start up to date.
+- `bindings` owns what one tool run shares between the host and the container.
 - `podman` owns the podman command lines.
 
 ## Imports
 
 ```
 cmd/curb -> cli
-cli -> config, mount, tool, tool/claude, tool/copilot, imagebuilder, podman
+cli -> config, mount, tool, tool/claude, tool/copilot, imagebuilder, bindings, podman
+bindings -> mount, podman
 tool/claude, tool/copilot -> tool
 imagebuilder -> image
 image -> podman
