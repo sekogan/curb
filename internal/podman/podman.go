@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const stopDelay = 5 * time.Second
+const stopDelay = 30 * time.Second
 
 // BuildOptions describe one podman build. Dockerfile is the text of the Dockerfile.
 // The build context holds only the Dockerfile.
@@ -26,7 +26,7 @@ type BuildOptions struct {
 
 // CLI runs the podman binary at BinPath. A failed command wraps *exec.ExitError.
 // When ctx ends during a command, CLI sends SIGINT to podman.
-// podman then has 5 seconds to stop before it is killed.
+// podman then has 30 seconds to stop before it is killed.
 type CLI struct{ BinPath string }
 
 // ImageExists reports whether the image exists.
