@@ -3,11 +3,15 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/sekogan/curb/internal/config"
@@ -19,6 +23,23 @@ import (
 type runResult struct {
 	code           int
 	stdout, stderr string
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
 
 type testDirs struct {
@@ -38,11 +59,11 @@ func (d testDirs) expandDirs(s string) string {
 // Its podman command names a missing file.
 func newTestApp(t *testing.T, workDir string, env map[string]string) *app {
 	t.Helper()
-	stderr := &bytes.Buffer{}
+	stderr := &syncBuffer{}
 	return &app{
 		getenv:        envOf(env),
 		workDir:       workDir,
-		stdout:        &bytes.Buffer{},
+		stdout:        &syncBuffer{},
 		stderr:        stderr,
 		podmanCommand: filepath.Join(t.TempDir(), "missing-podman"),
 		currentUser:   func() (string, error) { return "dev", nil },
@@ -68,11 +89,34 @@ func newTestDirs(t *testing.T, userFile, workspaceFile string) testDirs {
 	return d
 }
 
+// demoRegistry returns a registry of the tool demo. Its latest version is the body of versionURL.
+func demoRegistry(t *testing.T, versionURL string) *tool.Registry {
+	t.Helper()
+	registry, err := tool.NewRegistry(tool.Spec{
+		Name:               "demo",
+		Dockerfile:         "FROM x",
+		RequiredDirs:       []string{".demo"},
+		LatestVersionURL:   versionURL,
+		ParseLatestVersion: func(body []byte) (string, error) { return string(body), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return registry
+}
+
+// demoTool returns the tool demo. Its latest version is the body of versionURL.
+func demoTool(t *testing.T, versionURL string) tool.Tool {
+	t.Helper()
+	demo, _ := demoRegistry(t, versionURL).Find("demo")
+	return demo
+}
+
 func runInDir(t *testing.T, workDir string, args ...string) runResult {
 	t.Helper()
 	a := newTestApp(t, workDir, map[string]string{"HOME": t.TempDir()})
 	code := a.run(args)
-	return runResult{code, a.stdout.(*bytes.Buffer).String(), a.stderr.(*bytes.Buffer).String()}
+	return runResult{code, a.stdout.(*syncBuffer).String(), a.stderr.(*syncBuffer).String()}
 }
 
 func newTestRegistry(t *testing.T) *tool.Registry {
@@ -587,10 +631,61 @@ func TestPrintErrorPrintsUsageOnlyForUsageErrors(t *testing.T) {
 			t.Parallel()
 			a := newTestApp(t, "", nil)
 			a.printError(tt.err)
-			if got := (runResult{0, a.stdout.(*bytes.Buffer).String(), a.stderr.(*bytes.Buffer).String()}); got != (runResult{0, "", tt.want}) {
+			if got := (runResult{0, a.stdout.(*syncBuffer).String(), a.stderr.(*syncBuffer).String()}); got != (runResult{0, "", tt.want}) {
 				t.Errorf("printError(%v) wrote %+v, want stderr %q", tt.err, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestRunStopsAtFailedImageCheck(t *testing.T) {
+	t.Parallel()
+	d := newTestDirs(t, "", "")
+	a := d.app(t)
+	a.podmanCommand = filepath.Join(t.TempDir(), "podman")
+	script := "#!/bin/sh\necho 'cannot read the image store' >&2\nexit 125\n"
+	if err := os.WriteFile(a.podmanCommand, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code := a.run([]string{"claude", "--no-run"}); code != 1 {
+		t.Errorf("run = %d, want 1", code)
+	}
+	stderr := a.stderr.(*syncBuffer).String()
+	if !strings.HasPrefix(stderr, "curb: podman image exists ") || !strings.HasSuffix(stderr, ": exit status 125: cannot read the image store\n") {
+		t.Errorf("stderr = %q, want the failed image check", stderr)
+	}
+	if pathExists(filepath.Join(d.hostHomeDir, ".claude")) {
+		t.Error("a failed start created the tool paths")
+	}
+}
+
+func TestToolCommandWithCurrentImagesStopsForNoRun(t *testing.T) {
+	t.Parallel()
+	d := newTestDirs(t, "", "")
+	a := d.app(t)
+	a.podmanCommand = filepath.Join(t.TempDir(), "podman")
+	script := "#!/bin/sh\n" +
+		"case \"$1 $2\" in\n" +
+		"'image exists') exit 0 ;;\n" +
+		"'image inspect') echo 2.0.0 ;;\n" +
+		"*) exit 1 ;;\n" +
+		"esac\n"
+	if err := os.WriteFile(a.podmanCommand, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, "2.0.0")
+	}))
+	defer server.Close()
+	a.registry = demoRegistry(t, server.URL)
+	if err := a.runCommand([]string{"demo", "--no-run"}); err != nil {
+		t.Fatalf("runCommand(demo --no-run) = %v, want nil", err)
+	}
+	if got := a.stderr.(*syncBuffer).String(); got != "" {
+		t.Errorf("stderr = %q, want nothing", got)
+	}
+	if pathExists(filepath.Join(d.hostHomeDir, ".demo")) {
+		t.Error("a start with --no-run created the tool paths")
 	}
 }
 

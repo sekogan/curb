@@ -2,12 +2,14 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"os"
 	"os/exec"
+	"os/signal"
 	"os/user"
 	"path"
 	"path/filepath"
@@ -154,7 +156,9 @@ func (a *app) runInitCommand(opts initOptions) error {
 
 // runToolCommand starts the tool opts.name with opts. The name must be in the registry.
 // The options override the configuration files.
-// It replaces curb with the container. It returns only on failure or for --no-run.
+// It brings the images up to date and replaces curb with the container.
+// A bad mount fails before any image work.
+// Ctrl+C stops the image steps. It returns only on failure or for --no-run.
 func (a *app) runToolCommand(opts toolOptions) error {
 	t, _ := a.registry.Find(opts.name)
 	hostHomeDir, err := hostHomeDir(a.getenv)
@@ -183,25 +187,37 @@ func (a *app) runToolCommand(opts toolOptions) error {
 	if err := mount.CheckMounts(o.mounts, o.workspaceDir, protectedPaths); err != nil {
 		return err
 	}
-	if o.noRun {
-		return nil
-	}
 	podmanPath, err := exec.LookPath(a.podmanCommand)
 	if err != nil {
 		return errors.New("cannot find podman on PATH")
 	}
+	builder := imagebuilder.New(imagebuilder.Config{
+		Engine:       podman.CLI{BinPath: podmanPath},
+		LockDir:      lockDir(a.getenv, hostHomeDir),
+		BaseImage:    o.baseImage,
+		User:         userName,
+		UID:          os.Getuid(),
+		GID:          os.Getgid(),
+		Tool:         t,
+		RebuildLevel: o.rebuildLevel,
+		AutoUpdate:   o.autoUpdate,
+		Log:          a.log,
+	})
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	plan, err := builder.Plan(ctx)
+	if err == nil {
+		err = builder.Build(ctx, plan)
+	}
+	stop()
+	if err != nil {
+		return err
+	}
+	if o.noRun {
+		return nil
+	}
 	if err := t.CreateRequiredPaths(hostHomeDir); err != nil {
 		return err
 	}
-	builder := imagebuilder.New(imagebuilder.Config{
-		Engine:    podman.CLI{BinPath: podmanPath},
-		LockDir:   lockDir(a.getenv, hostHomeDir),
-		BaseImage: o.baseImage,
-		User:      userName,
-		UID:       os.Getuid(),
-		GID:       os.Getgid(),
-		Tool:      t,
-	})
 	return podman.CLI{BinPath: podmanPath}.ExecRun(b.RunOptions(builder.ToolImageName(), o.args))
 }
 
