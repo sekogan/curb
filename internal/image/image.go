@@ -10,8 +10,8 @@ import (
 )
 
 const (
-	managedLabel = "curb.managed=true"
-	versionLabel = "curb.version"
+	managedLabel = "curb2.managed=true"
+	versionLabel = "curb2.version"
 )
 
 // Engine is the part of podman that the images use.
@@ -38,7 +38,7 @@ func (i image) Exists(ctx context.Context) (bool, error) {
 	return i.engine.ImageExists(ctx, i.name)
 }
 
-// PruneUntagged removes the untagged images with the label curb.managed=true.
+// PruneUntagged removes the untagged images with the label curb2.managed=true.
 // These are the old images that curb built.
 func (i image) PruneUntagged(ctx context.Context) error {
 	return i.engine.PruneImages(ctx, managedLabel)

@@ -20,12 +20,12 @@ type CommonBaseImage struct {
 }
 
 // NewCommonBaseImage returns the common image of a base image and a host user.
-// Its name is curb-common:uid-UID-SLUG. SLUG is the base with each run of
+// Its name is curb2-common:uid-UID-SLUG. SLUG is the base with each run of
 // characters outside a-z A-Z 0-9 replaced by one "-" and no "-" at either end.
-// For example uid 1000 and node:lts-slim give curb-common:uid-1000-node-lts-slim.
+// For example uid 1000 and node:lts-slim give curb2-common:uid-1000-node-lts-slim.
 func NewCommonBaseImage(e Engine, lockDir, base, user string, uid, gid int) CommonBaseImage {
 	return CommonBaseImage{
-		image: image{engine: e, name: "curb-common:" + imageTag(uid, base), lockDir: lockDir},
+		image: image{engine: e, name: "curb2-common:" + imageTag(uid, base), lockDir: lockDir},
 		base:  base,
 		user:  user,
 		uid:   uid,
@@ -59,8 +59,8 @@ type ToolImage struct {
 }
 
 // NewToolImage returns the image of the named tool with dockerfile on common.
-// Its name is curb-TOOL:uid-UID-SLUG with the uid and slug of common.
-// For example tool x gives curb-x:uid-1000-node-lts-slim.
+// Its name is curb2-TOOL:uid-UID-SLUG with the uid and slug of common.
+// For example tool x gives curb2-x:uid-1000-node-lts-slim.
 //
 // A tool Dockerfile gets three build arguments. They are COMMON_IMAGE and
 // USER_NAME and TOOL_VERSION. These are curb names, not tool names. The
@@ -69,7 +69,7 @@ func NewToolImage(common CommonBaseImage, tool, dockerfile string) ToolImage {
 	return ToolImage{
 		image: image{
 			engine:  common.engine,
-			name:    "curb-" + tool + ":" + imageTag(common.uid, common.base),
+			name:    "curb2-" + tool + ":" + imageTag(common.uid, common.base),
 			lockDir: common.lockDir,
 		},
 		common:     common.name,
@@ -78,12 +78,12 @@ func NewToolImage(common CommonBaseImage, tool, dockerfile string) ToolImage {
 	}
 }
 
-// ReadVersion reads the curb.version label of the image. It is "" when the label is empty.
+// ReadVersion reads the curb2.version label of the image. It is "" when the label is empty.
 func (t ToolImage) ReadVersion(ctx context.Context) (string, error) {
 	return t.engine.ReadImageLabel(ctx, t.name, versionLabel)
 }
 
-// Build builds the tool image with version as TOOL_VERSION and as the label curb.version.
+// Build builds the tool image with version as TOOL_VERSION and as the label curb2.version.
 // noCache rebuilds every step.
 // An empty version installs the default version of the tool. The caller must hold the lock of this image.
 func (t ToolImage) Build(ctx context.Context, version string, noCache bool) error {

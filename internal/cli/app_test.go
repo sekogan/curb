@@ -435,10 +435,10 @@ func TestCurrentUserName(t *testing.T) {
 
 func TestLockDir(t *testing.T) {
 	t.Parallel()
-	if got, want := lockDir(envOf(nil), "/h"), "/h/.local/state/curb"; got != want {
+	if got, want := lockDir(envOf(nil), "/h"), "/h/.local/state/curb2"; got != want {
 		t.Errorf("lockDir = %q, want %q", got, want)
 	}
-	if got, want := lockDir(envOf(map[string]string{"XDG_STATE_HOME": "/state"}), "/h"), "/state/curb"; got != want {
+	if got, want := lockDir(envOf(map[string]string{"XDG_STATE_HOME": "/state"}), "/h"), "/state/curb2"; got != want {
 		t.Errorf("lockDir with XDG_STATE_HOME = %q, want %q", got, want)
 	}
 }

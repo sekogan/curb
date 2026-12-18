@@ -12,14 +12,14 @@ import (
 
 func TestLockFileInMissingDir(t *testing.T) {
 	t.Parallel()
-	lockDir := filepath.Join(t.TempDir(), "state", "curb")
+	lockDir := filepath.Join(t.TempDir(), "state", "curb2")
 	c, ti := newTestImages(newFakeEngine(), lockDir)
 	for _, tt := range []struct {
 		lock         func() (*HeldLock, error)
 		lockFileName string
 	}{
-		{c.TryLock, "curb-common-uid-1000-node-lts-slim.lock"},
-		{ti.TryLock, "curb-x-uid-1000-node-lts-slim.lock"},
+		{c.TryLock, "curb2-common-uid-1000-node-lts-slim.lock"},
+		{ti.TryLock, "curb2-x-uid-1000-node-lts-slim.lock"},
 	} {
 		l, err := tt.lock()
 		if err != nil {
@@ -38,7 +38,7 @@ func TestLockDirError(t *testing.T) {
 	if err := os.WriteFile(filePath, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c, _ := newTestImages(newFakeEngine(), filepath.Join(filePath, "curb"))
+	c, _ := newTestImages(newFakeEngine(), filepath.Join(filePath, "curb2"))
 	if _, err := c.TryLock(); err == nil || errors.Is(err, ErrBusy) {
 		t.Errorf("TryLock error = %v, want a directory error", err)
 	}

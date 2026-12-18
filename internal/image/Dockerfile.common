@@ -1,6 +1,6 @@
 ARG BASE_IMAGE=node:lts-slim
 FROM ${BASE_IMAGE}
-LABEL curb.managed=true
+LABEL curb2.managed=true
 
 ARG USER_UID=1000
 ARG USER_GID=1000

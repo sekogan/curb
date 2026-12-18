@@ -277,14 +277,17 @@ func currentUserName() (string, error) {
 	return u.Username, nil
 }
 
+// lockDirName is the name of the directory of the image locks in the state directory.
+const lockDirName = "curb2"
+
 // lockDir returns the directory of the image locks under the home directory hostHomeDir.
-// It is $XDG_STATE_HOME/curb, or ~/.local/state/curb when XDG_STATE_HOME is not set.
+// It is $XDG_STATE_HOME/curb2, or ~/.local/state/curb2 when XDG_STATE_HOME is not set.
 // getenv reads the environment.
 func lockDir(getenv func(string) string, hostHomeDir string) string {
 	if stateDir := getenv("XDG_STATE_HOME"); stateDir != "" {
-		return filepath.Join(stateDir, programName)
+		return filepath.Join(stateDir, lockDirName)
 	}
-	return filepath.Join(hostHomeDir, ".local", "state", programName)
+	return filepath.Join(hostHomeDir, ".local", "state", lockDirName)
 }
 
 // mergeOptions returns the options in effect. An option on the command line wins.

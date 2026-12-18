@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	testCommonImage = "curb-common:uid-1000-node-lts-slim"
-	testToolImage   = "curb-demo:uid-1000-node-lts-slim"
+	testCommonImage = "curb2-common:uid-1000-node-lts-slim"
+	testToolImage   = "curb2-demo:uid-1000-node-lts-slim"
 )
 
 type fakeBuild struct {
@@ -57,7 +57,7 @@ func (e *fakeEngine) ReadImageLabel(_ context.Context, name, key string) (string
 	if e.labelErr != nil {
 		return "", e.labelErr
 	}
-	if key != "curb.version" {
+	if key != "curb2.version" {
 		return "", errors.New("unexpected label " + key)
 	}
 	version, ok := e.images[name]
@@ -87,7 +87,7 @@ func (e *fakeEngine) BuildImage(_ context.Context, b podman.BuildOptions) error 
 func (e *fakeEngine) PruneImages(_ context.Context, label string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if label != "curb.managed=true" {
+	if label != "curb2.managed=true" {
 		return errors.New("unexpected label " + label)
 	}
 	e.prunes++
@@ -581,10 +581,10 @@ func TestNew(t *testing.T) {
 		AutoUpdate:   true,
 		Log:          logger,
 	})
-	if got, want := b.commonImage.Name(), "curb-common:uid-1000-fedora-41"; got != want {
+	if got, want := b.commonImage.Name(), "curb2-common:uid-1000-fedora-41"; got != want {
 		t.Errorf("common image = %q, want %q", got, want)
 	}
-	if got, want := b.ToolImageName(), "curb-demo:uid-1000-fedora-41"; got != want {
+	if got, want := b.ToolImageName(), "curb2-demo:uid-1000-fedora-41"; got != want {
 		t.Errorf("tool image = %q, want %q", got, want)
 	}
 	if b.tool != latest || b.rebuildLevel != RebuildCommon || !b.autoUpdate || b.log != logger {

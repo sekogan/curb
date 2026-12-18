@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	testCommonImage = "curb-common:uid-1000-node-lts-slim"
-	testToolImage   = "curb-demo:uid-1000-node-lts-slim"
+	testCommonImage = "curb2-common:uid-1000-node-lts-slim"
+	testToolImage   = "curb2-demo:uid-1000-node-lts-slim"
 )
 
 type fakeEngine struct {

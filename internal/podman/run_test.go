@@ -20,13 +20,13 @@ func TestRunArgs(t *testing.T) {
 	}{
 		{
 			name: "minimal",
-			opts: RunOptions{Image: "curb-claude:x"},
-			want: []string{"run", "--rm", "--init", "--interactive", "--tty", "--userns=keep-id", "curb-claude:x"},
+			opts: RunOptions{Image: "curb2-claude:x"},
+			want: []string{"run", "--rm", "--init", "--interactive", "--tty", "--userns=keep-id", "curb2-claude:x"},
 		},
 		{
 			name: "full",
 			opts: RunOptions{
-				Image:   "curb-claude:x",
+				Image:   "curb2-claude:x",
 				WorkDir: "/work",
 				Mounts: []mount.Mount{
 					{HostPath: "/work", ContainerPath: "/work", RW: true, Relabel: true},
@@ -47,7 +47,7 @@ func TestRunArgs(t *testing.T) {
 				"--workdir", "/work",
 				"--env", "EDITOR=vi", "--env", "TERM",
 				"--security-opt", "label=disable",
-				"curb-claude:x", "--resume", "x y",
+				"curb2-claude:x", "--resume", "x y",
 			},
 		},
 	}

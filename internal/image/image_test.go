@@ -111,8 +111,8 @@ func TestPruneUntagged(t *testing.T) {
 	if err := c.PruneUntagged(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(e.pruned) != 1 || e.pruned[0] != "curb.managed=true" {
-		t.Fatalf("pruned labels = %q, want [curb.managed=true]", e.pruned)
+	if len(e.pruned) != 1 || e.pruned[0] != "curb2.managed=true" {
+		t.Fatalf("pruned labels = %q, want [curb2.managed=true]", e.pruned)
 	}
 }
 

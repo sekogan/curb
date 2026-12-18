@@ -78,11 +78,11 @@ func TestArgs(t *testing.T) {
 		got  []string
 		want []string
 	}{
-		{"exists", existsArgs("curb-claude:x"), []string{"image", "exists", "curb-claude:x"}},
-		{"label", labelArgs("img", "curb.version"),
-			[]string{"image", "inspect", "--format", `{{index .Labels "curb.version"}}`, "img"}},
-		{"prune", pruneArgs("curb.managed=true"),
-			[]string{"image", "prune", "-f", "--filter", "label=curb.managed=true"}},
+		{"exists", existsArgs("curb2-claude:x"), []string{"image", "exists", "curb2-claude:x"}},
+		{"label", labelArgs("img", "curb2.version"),
+			[]string{"image", "inspect", "--format", `{{index .Labels "curb2.version"}}`, "img"}},
+		{"prune", pruneArgs("curb2.managed=true"),
+			[]string{"image", "prune", "-f", "--filter", "label=curb2.managed=true"}},
 		{"build plain", buildArgs(BuildOptions{Tag: "t:1"}, "/ctx"),
 			[]string{"build", "-f", "/ctx/Dockerfile", "-t", "t:1", "/ctx"}},
 		{"build full", buildArgs(BuildOptions{Tag: "t:1", Args: []string{"A=1", "B=2"}, Labels: []string{"L=3"}, NoCache: true, Pull: true}, "/ctx"),
@@ -136,20 +136,20 @@ func TestImageExists(t *testing.T) {
 func TestReadImageLabel(t *testing.T) {
 	t.Parallel()
 	cli, fakeDir := fakePodman(t, "echo 1.2.3")
-	got, err := cli.ReadImageLabel(context.Background(), "img", "curb.version")
+	got, err := cli.ReadImageLabel(context.Background(), "img", "curb2.version")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got != "1.2.3" {
 		t.Errorf("got %q", got)
 	}
-	checkArgs(t, fakeDir, labelArgs("img", "curb.version"))
+	checkArgs(t, fakeDir, labelArgs("img", "curb2.version"))
 }
 
 func TestReadImageLabelFailure(t *testing.T) {
 	t.Parallel()
 	cli, _ := fakePodman(t, "exit 125")
-	_, err := cli.ReadImageLabel(context.Background(), "img", "curb.version")
+	_, err := cli.ReadImageLabel(context.Background(), "img", "curb2.version")
 	exitErr, ok := errors.AsType[*exec.ExitError](err)
 	if !ok || exitErr.ExitCode() != 125 {
 		t.Fatalf("got %v", err)
@@ -159,10 +159,10 @@ func TestReadImageLabelFailure(t *testing.T) {
 func TestPruneImages(t *testing.T) {
 	t.Parallel()
 	cli, fakeDir := fakePodman(t, "exit 0")
-	if err := cli.PruneImages(context.Background(), "curb.managed=true"); err != nil {
+	if err := cli.PruneImages(context.Background(), "curb2.managed=true"); err != nil {
 		t.Fatal(err)
 	}
-	checkArgs(t, fakeDir, pruneArgs("curb.managed=true"))
+	checkArgs(t, fakeDir, pruneArgs("curb2.managed=true"))
 }
 
 func TestPruneImagesFailure(t *testing.T) {

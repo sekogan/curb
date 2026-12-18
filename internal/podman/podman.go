@@ -50,7 +50,7 @@ func (c CLI) ReadImageLabel(ctx context.Context, image, key string) (string, err
 // BuildImage builds the image that b describes.
 // The build output goes to the stdout and stderr of the process.
 func (c CLI) BuildImage(ctx context.Context, b BuildOptions) error {
-	contextDir, err := os.MkdirTemp("", "curb-build-")
+	contextDir, err := os.MkdirTemp("", "curb2-build-")
 	if err != nil {
 		return fmt.Errorf("cannot create the build context: %w", err)
 	}

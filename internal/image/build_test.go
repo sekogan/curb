@@ -18,9 +18,9 @@ func TestImageNames(t *testing.T) {
 		common    string
 		toolImage string
 	}{
-		{"node:lts-slim", 1000, "curb-common:uid-1000-node-lts-slim", "curb-x:uid-1000-node-lts-slim"},
-		{"myrepo/dev:1.0", 501, "curb-common:uid-501-myrepo-dev-1-0", "curb-x:uid-501-myrepo-dev-1-0"},
-		{"_fedora:40_", 0, "curb-common:uid-0-fedora-40", "curb-x:uid-0-fedora-40"},
+		{"node:lts-slim", 1000, "curb2-common:uid-1000-node-lts-slim", "curb2-x:uid-1000-node-lts-slim"},
+		{"myrepo/dev:1.0", 501, "curb2-common:uid-501-myrepo-dev-1-0", "curb2-x:uid-501-myrepo-dev-1-0"},
+		{"_fedora:40_", 0, "curb2-common:uid-0-fedora-40", "curb2-x:uid-0-fedora-40"},
 	}
 	for _, tt := range tests {
 		c := NewCommonBaseImage(newFakeEngine(), "/locks", tt.base, "alice", tt.uid, 100)
@@ -43,7 +43,7 @@ func TestCommonBuild(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := []podman.BuildOptions{{
-			Tag:        "curb-common:uid-1000-node-lts-slim",
+			Tag:        "curb2-common:uid-1000-node-lts-slim",
 			Dockerfile: commonDockerfile,
 			Args: []string{
 				"BASE_IMAGE=node:lts-slim",
@@ -75,14 +75,14 @@ func TestToolBuild(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := []podman.BuildOptions{{
-			Tag:        "curb-x:uid-1000-node-lts-slim",
+			Tag:        "curb2-x:uid-1000-node-lts-slim",
 			Dockerfile: "FROM scratch\n",
 			Args: []string{
-				"COMMON_IMAGE=curb-common:uid-1000-node-lts-slim",
+				"COMMON_IMAGE=curb2-common:uid-1000-node-lts-slim",
 				"USER_NAME=alice",
 				"TOOL_VERSION=" + tt.version,
 			},
-			Labels:  []string{"curb.version=" + tt.version},
+			Labels:  []string{"curb2.version=" + tt.version},
 			NoCache: tt.noCache,
 		}}
 		if !reflect.DeepEqual(e.builds, want) {
@@ -108,12 +108,12 @@ func TestReadVersion(t *testing.T) {
 	t.Parallel()
 	e := newFakeEngine()
 	_, ti := newTestImages(e, "/locks")
-	e.images[ti.Name()] = map[string]string{"curb.version": "2.0.1", "curb.managed": "true"}
+	e.images[ti.Name()] = map[string]string{"curb2.version": "2.0.1", "curb2.managed": "true"}
 	got, err := ti.ReadVersion(context.Background())
 	if err != nil || got != "2.0.1" {
 		t.Fatalf("ReadVersion = %q, %v, want 2.0.1, nil", got, err)
 	}
-	e.images[ti.Name()] = map[string]string{"curb.version": ""}
+	e.images[ti.Name()] = map[string]string{"curb2.version": ""}
 	got, err = ti.ReadVersion(context.Background())
 	if err != nil || got != "" {
 		t.Fatalf("ReadVersion = %q, %v, want empty, nil", got, err)
@@ -132,7 +132,7 @@ func TestReadVersionError(t *testing.T) {
 func TestCommonDockerfile(t *testing.T) {
 	t.Parallel()
 	for _, want := range []string{
-		"ARG BASE_IMAGE=", "FROM ${BASE_IMAGE}", "LABEL curb.managed=true",
+		"ARG BASE_IMAGE=", "FROM ${BASE_IMAGE}", "LABEL curb2.managed=true",
 		"ARG USER_UID=", "ARG USER_GID=", "ARG USER_NAME=", "USER ${USER_NAME}",
 		"Unsupported base image: neither dnf nor apt-get found",
 	} {

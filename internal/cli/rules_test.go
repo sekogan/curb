@@ -163,7 +163,7 @@ func TestToolDockerfilesFollowTheContract(t *testing.T) {
 	for _, tl := range newTestRegistry(t).All() {
 		lines := strings.Split(tl.Dockerfile(), "\n")
 		for _, want := range []string{
-			"ARG COMMON_IMAGE=curb-common:latest",
+			"ARG COMMON_IMAGE=curb2-common:latest",
 			"FROM ${COMMON_IMAGE}",
 			"ARG USER_NAME=user",
 			"ARG TOOL_VERSION",
