@@ -1,15 +1,13 @@
-BIN_DIR   := $(HOME)/.local/bin
-SHARE_DIR := $(HOME)/.local/share/curb
-TOOLS     := claude copilot
+BIN_DIR := $(HOME)/.local/bin
 
-.PHONY: install _install_common $(TOOLS)
+.PHONY: curb install clean
 
-install: _install_common $(TOOLS)
+curb:
+	CGO_ENABLED=0 go build -o curb ./cmd/curb
 
-_install_common:
-	install -d $(BIN_DIR) $(SHARE_DIR)
+install: curb
+	install -d $(BIN_DIR)
 	install -m 755 curb $(BIN_DIR)/curb
-	install -m 644 Dockerfile.common $(SHARE_DIR)/Dockerfile.common
 
-$(TOOLS):
-	$(MAKE) -C $@ install
+clean:
+	rm -f curb

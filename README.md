@@ -2,33 +2,29 @@
 
 Sandbox runner for AI coding agents. Curb your AI's enthusiasm.
 
-Runs each tool in an isolated [Podman](https://podman.io/) container, mounting your current project as the workspace. The container image is built automatically on first run and cached for subsequent runs. curb rebuilds the tool layer when the tool has a new release. Configuration and credentials are mounted from the host so they persist across invocations.
+curb runs each tool in an isolated [Podman](https://podman.io/) container. The container mounts your current project as the workspace. curb builds the container image at the first start and reuses it later. It rebuilds the tool layer when the tool has a new release. Configuration and credentials are mounted from the host. So they persist across starts.
 
-The project directory is mounted at the same path as on the host, with symlinks resolved. So Claude Code keeps sessions, memory and prompt history per project. Container and host sessions of one project share them. curb refuses a directory that would hide paths the container needs. Examples are `/`, your home directory and anything under `/usr`.
+The project directory is mounted at the same path as on the host, with symlinks resolved. So Claude Code keeps sessions, memory and prompt history per project. Container and host sessions of one project share them. curb refuses a directory that would hide paths the container needs. Examples are `/` and your home directory. It also refuses a host system directory such as `/usr` and anything under it.
 
-> [!NOTE]
-> Earlier versions mounted every project at `/workspace`. Old sessions and memory of all projects stay in `~/.claude/projects/-workspace/`. Move them to the new project folders by hand.
+This curb is the Go rewrite of the bash curb from the `main` branch. It installs to the same path and replaces the bash curb. To go back, install the bash curb from `main` again. The two curbs use different images, labels and locks. So neither takes the images of the other.
 
 ## Installation
+
+The build needs Go 1.26 or later:
 
 ```sh
 make install
 ```
 
-To install a specific tool:
+This builds a static `curb` binary and installs it to `~/.local/bin/curb`. Set `BIN_DIR` to install it elsewhere. A plain `make` only builds `curb` in the source directory.
 
-```sh
-make -C claude install
-make -C copilot install
-```
-
-The host needs `catatonit`, the init process that podman runs with `--init`. On Fedora and RHEL it is only a weak dependency of podman:
+The host needs `podman`. It also needs `catatonit`, the init process that podman runs with `--init`. On Fedora and RHEL it is only a weak dependency of podman:
 
 ```sh
 sudo dnf install catatonit
 ```
 
-The host also needs `flock` from util-linux.
+The host needs no `flock` and no `curl`.
 
 Ctrl+Z stops the tool inside the container, and nothing resumes it. To resume it, run this from another terminal:
 
@@ -40,23 +36,50 @@ podman kill --signal CONT <container>
 
 ## Features
 
-- **Isolation** — the tool runs in a container with access only to the current directory and its config, nothing else on the host.
-- **Custom base images** — layer any tool on top of a Debian/Ubuntu or RHEL/Fedora/UBI image to provide the exact toolchain your project needs.
-- **Per-project configuration** — commit a `curb.conf` (written by `curb init`) or `.config/curb.conf` to pin the base image for a project. If both exist, `curb.conf` wins.
-- **Extra mounts** — mount additional host directories into the container, read-only by default, with `-m/--mount` or `MOUNTS` in `curb.conf`. A mount goes to the host path of its source unless `SRC:DEST` names another path.
-- **SELinux-aware** — volume mounts are labelled correctly for SELinux hosts (Fedora, RHEL).
-
-> [!NOTE]
-> Earlier versions mounted extra mounts at `/mnt/<basename>` by default. Use `SRC:/mnt/<name>` to keep the old path.
+- **Isolation.** The tool runs in a container. It can access only the current directory and its config. It sees nothing else on the host.
+- **Custom base images.** Build any tool on top of a Debian/Ubuntu or RHEL/Fedora/UBI image. Then the container has the exact toolchain your project needs.
+- **Per-project configuration.** Commit a `curb.yaml` (written by `curb init`) or `.config/curb.yaml` to pin the base image for a project. If both exist, `curb.yaml` wins.
+- **Extra mounts.** Mount more host directories into the container. They are read-only by default. Use `-m/--mount` or the `mounts` list in `curb.yaml`. A mount goes to the host path of its source unless `SRC:DEST` names another path. A mount must not hide a system directory of the container or a path that curb mounts itself. It must not lie inside a path that curb mounts itself. Its source must not be a host system directory, contain one or lie inside one.
+- **SELinux-aware.** Volume mounts are labelled correctly for SELinux hosts (Fedora, RHEL).
 
 > [!WARNING]
-> All tools run in **no-confirmation mode** (`--dangerously-skip-permissions` for Claude, `--yolo` for Copilot), meaning they execute commands without asking. The container limits the blast radius to the current directory, but it does **not** make this fully safe. Prompt injection attacks can still instruct the tool to exfiltrate the contents of your working directory.
+> All tools run in **no-confirmation mode**: `--dangerously-skip-permissions` for Claude and `--yolo` for Copilot. So they run commands without asking. The container limits the damage to the current directory. But it does **not** make this fully safe. A prompt injection attack can still make the tool send the contents of your working directory elsewhere.
+
+## Configuration
+
+curb reads `~/.config/curb.yaml` first. Then it reads `curb.yaml` in the workspace. If the workspace has no `curb.yaml`, curb reads `.config/curb.yaml` there instead. Each file is optional. Options on the command line take precedence over both files. curb never reads the `curb.conf` files of the bash curb. Convert a `curb.conf` to `curb.yaml` by hand.
+
+`curb init` writes a new `curb.yaml` with comments in the current directory. To create the user file, run it in `~/.config`:
+
+```sh
+cd ~/.config && curb init
+```
+
+A file is YAML. Lines that start with `#` are comments. An empty file is valid. An unknown key is an error. The keys are:
+
+| Key | Value |
+|---|---|
+| `base-image` | The base image to build each tool on. The default is `node:lts-slim`. |
+| `auto-update` | `true` or `false`. It turns the update check at each start on or off. The default is `true`. |
+| `mounts` | A list of mount specs `SRC[:DEST][:ro\|rw]`. A leading `~/` in `SRC` means your home. A relative `SRC` is relative to the workspace. |
+
+An example file:
+
+```yaml
+base-image: fedora:41
+auto-update: false
+mounts:
+  - ~/datasets
+  - /srv/shared:/mnt/shared:rw
+```
+
+The `mounts` of the workspace file add to the `mounts` of the user file. They never replace them. No file can remove a mount of an earlier file. The `-m` and `--mount` options add to the final list.
 
 ## Updating the image
 
-At each start curb checks for a new release of the tool. If there is one, curb rebuilds the tool layer first. You see the build output and wait. The image turns off the tool's own updater. Its download would be lost when the container exits. To turn the update off, set `AUTO_UPDATE=false` in `curb.conf` or pass `--no-auto-update`. Parallel starts build only once.
+At each start curb checks for a new release of the tool. If there is one, curb rebuilds the tool layer first. You see the build output and wait. The image turns off the tool's own updater. Its download would be lost when the container exits. To turn the update off, set `auto-update: false` in `curb.yaml` or pass `--no-auto-update`. Parallel starts build only once.
 
-The check can fail, for example without network. Then curb prints one line and starts the current image. If the update fails, curb shows the error and waits for a key press. Then it starts the old image. curb does not wait under `--no-run` or without a terminal. Ctrl+C during the update skips it.
+The check can fail, for example without network. The update itself can fail too. In both cases curb shows the error and waits for Enter. Then it starts the image it has. Ctrl+C in that wait ends curb. curb does not wait under `--no-run` or without a terminal. Ctrl+C during the update skips it.
 
 `--rebuild` rebuilds the image without cache. Its value says how deep the rebuild goes:
 
@@ -80,17 +103,11 @@ One line per tool and base image is enough.
 
 After a build curb removes its old images that have no tag. An image in use by a running container stays until a later build.
 
-> [!NOTE]
-> Images built by earlier versions of curb have no curb labels. curb never removes them. `--rebuild=curb` builds the images again with labels. Then run `podman image prune` once by hand to remove the old ones. It removes every image without a tag, not only those of curb.
-
-> [!NOTE]
-> Earlier versions of `--rebuild` rebuilt the system packages too. Use `--rebuild=curb` for that now.
-
 ## Tools
 
-### [claude](claude/)
+### claude
 
-Runs [Claude Code](https://claude.ai/code). Mounts `~/.claude` and `~/.claude.json` from the host for session and config persistence.
+Runs [Claude Code](https://claude.ai/code). Mounts `~/.claude` and `~/.claude.json` from the host. So sessions and config persist.
 
 ```sh
 curb claude                                     # launch in the current directory
@@ -105,9 +122,9 @@ curb claude --no-run                            # update without starting claude
 curb claude -- --model claude-opus-4-6          # pass arguments directly to claude
 ```
 
-### [copilot](copilot/)
+### copilot
 
-Runs [GitHub Copilot CLI](https://github.com/github/copilot.vim). Mounts `~/.copilot` from the host for authentication and config persistence.
+Runs [GitHub Copilot CLI](https://github.com/github/copilot-cli). Mounts `~/.copilot` from the host. So authentication and config persist.
 
 ```sh
 curb copilot                                    # launch in the current directory
@@ -115,6 +132,8 @@ curb copilot -C ~/projects/myapp                # launch in a specific directory
 curb copilot -b ghcr.io/myorg/dev:latest        # use a custom base image
 curb copilot --rebuild                          # reinstall copilot without cache
 ```
+
+In the copilot image `~/.local/bin` is not on `PATH`. Call a program you install there by its full path.
 
 ## License
 
