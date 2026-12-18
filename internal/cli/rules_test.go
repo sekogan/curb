@@ -14,10 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/sekogan/curb/internal/tool"
-	"github.com/sekogan/curb/internal/tool/claude"
-	"github.com/sekogan/curb/internal/tool/copilot"
 )
 
 const modulePath = "github.com/sekogan/curb"
@@ -160,15 +156,6 @@ func modulePackageName(imp string) (string, bool) {
 func isStandardLibrary(imp string) bool {
 	first, _, _ := strings.Cut(imp, "/")
 	return !strings.Contains(first, ".")
-}
-
-func newTestRegistry(t *testing.T) *tool.Registry {
-	t.Helper()
-	registry, err := tool.NewRegistry(claude.Spec(), copilot.Spec())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return registry
 }
 
 func TestToolDockerfilesFollowTheContract(t *testing.T) {
