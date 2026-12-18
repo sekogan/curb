@@ -176,7 +176,7 @@ func TestImageSteps(t *testing.T) {
 			name:       "first build",
 			images:     map[string]string{},
 			autoUpdate: true,
-			wantPlan:   Plan{buildsCommon: true, buildsTool: true, forcesTool: true, toolVersion: "2.0.0"},
+			wantPlan:   Plan{buildsCommon: true, buildsTool: true, toolVersion: "2.0.0"},
 			wantBuilds: []fakeBuild{{tag: testCommonImage}, {tag: testToolImage, version: "2.0.0"}},
 			wantPrunes: 1,
 			wantOut: []string{
@@ -187,7 +187,7 @@ func TestImageSteps(t *testing.T) {
 		{
 			name:       "first build with auto update off still fetches",
 			images:     map[string]string{},
-			wantPlan:   Plan{buildsCommon: true, buildsTool: true, forcesTool: true, toolVersion: "2.0.0"},
+			wantPlan:   Plan{buildsCommon: true, buildsTool: true, toolVersion: "2.0.0"},
 			wantBuilds: []fakeBuild{{tag: testCommonImage}, {tag: testToolImage, version: "2.0.0"}},
 			wantPrunes: 1,
 		},
@@ -195,7 +195,7 @@ func TestImageSteps(t *testing.T) {
 			name:       "first build with a failed fetch installs the default version",
 			images:     map[string]string{},
 			tool:       offline,
-			wantPlan:   Plan{buildsCommon: true, buildsTool: true, forcesTool: true},
+			wantPlan:   Plan{buildsCommon: true, buildsTool: true},
 			wantBuilds: []fakeBuild{{tag: testCommonImage}, {tag: testToolImage}},
 			wantPrunes: 1,
 			wantOut:    []string{"cannot check the latest demo version, installing the default one"},
@@ -203,7 +203,7 @@ func TestImageSteps(t *testing.T) {
 		{
 			name:       "missing common image forces the tool image",
 			images:     map[string]string{testToolImage: "2.0.0"},
-			wantPlan:   Plan{buildsCommon: true, buildsTool: true, forcesTool: true, toolVersion: "2.0.0"},
+			wantPlan:   Plan{buildsCommon: true, buildsTool: true, toolVersion: "2.0.0"},
 			wantBuilds: []fakeBuild{{tag: testCommonImage}, {tag: testToolImage, version: "2.0.0"}},
 			wantPrunes: 1,
 		},
@@ -505,6 +505,27 @@ func TestLockWaitEndsWithContext(t *testing.T) {
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("error %v, want %v", err, context.Canceled)
+	}
+}
+
+func TestBuildUnderLocksAfterOtherBuiltBoth(t *testing.T) {
+	t.Parallel()
+	e := newFakeEngine(map[string]string{})
+	b, stderr := newDemoBuilder(t, e)
+	held, err := b.commonImage.TryLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := buildInBackground(context.Background(), b)
+	waitForOutput(t, stderr, "waiting for another process to build "+testCommonImage+" ...\n")
+	e.setImage(testCommonImage, "")
+	e.setImage(testToolImage, "2.0.0")
+	held.Unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if builds, prunes := e.buildsAndPrunes(); len(builds) != 0 || prunes != 0 {
+		t.Errorf("builds %+v and prunes %d, want none", builds, prunes)
 	}
 }
 

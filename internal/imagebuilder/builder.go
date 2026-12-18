@@ -93,9 +93,9 @@ func (b *Builder) Plan(ctx context.Context) (Plan, error) {
 	if err != nil {
 		return plan, err
 	}
-	plan.buildsCommon = !commonExists || b.rebuildLevel >= RebuildCommon
-	plan.forcesTool = !commonExists || b.rebuildLevel >= RebuildTool
-	plan.buildsTool = !toolExists || plan.forcesTool
+	plan.buildsCommon = mustBuildCommon(commonExists, b.rebuildLevel)
+	plan.forcesTool = b.rebuildLevel >= RebuildTool
+	plan.buildsTool = !toolExists || plan.forcesTool || plan.buildsCommon
 	if plan.buildsTool {
 		plan.toolVersion = b.fetchVersionToInstall(ctx)
 		return plan, nil
@@ -133,17 +133,22 @@ func (b *Builder) Build(ctx context.Context, plan Plan) error {
 }
 
 // buildUnderLocks carries out plan under the image locks.
-// It takes the lock of the lowest layer first.
+// It takes the lock of the lowest layer first and holds each lock until it returns.
 // It skips a build that another process finished meanwhile.
 // After a build it removes the old images.
 // A failed build of the tool image returns a BuildError.
 func (b *Builder) buildUnderLocks(ctx context.Context, plan Plan) error {
+	builtCommon := false
 	if plan.buildsCommon {
 		commonLock, err := b.lockImage(ctx, b.commonImage)
 		if err != nil {
 			return err
 		}
 		defer commonLock.Unlock()
+		builtCommon, err = b.buildCommonIfNeeded(ctx)
+		if err != nil {
+			return err
+		}
 	}
 	toolLock, err := b.lockImage(ctx, b.toolImage)
 	if err != nil {
@@ -151,7 +156,7 @@ func (b *Builder) buildUnderLocks(ctx context.Context, plan Plan) error {
 	}
 	defer toolLock.Unlock()
 
-	builtByOther, err := toolImageBuiltByOther(ctx, b.toolImage, plan)
+	builtByOther, err := toolImageBuiltByOther(ctx, b.toolImage, plan, builtCommon)
 	if err != nil {
 		return err
 	}
@@ -159,13 +164,8 @@ func (b *Builder) buildUnderLocks(ctx context.Context, plan Plan) error {
 		return nil
 	}
 
-	if plan.buildsCommon {
-		if err := b.buildCommonIfNeeded(ctx); err != nil {
-			return err
-		}
-	}
 	b.log.Printf("building %s image %s ...", b.tool.Name(), b.toolImage.Name())
-	err = b.toolImage.Build(ctx, plan.toolVersion, b.rebuildLevel >= RebuildTool)
+	err = b.toolImage.Build(ctx, plan.toolVersion, plan.forcesTool)
 	if err != nil {
 		return BuildError{err}
 	}
@@ -175,9 +175,9 @@ func (b *Builder) buildUnderLocks(ctx context.Context, plan Plan) error {
 
 // toolImageBuiltByOther reports whether another process already built img as plan needs it.
 // The caller must hold the lock of img.
-// It returns false when plan forces the tool build.
-func toolImageBuiltByOther(ctx context.Context, img image.ToolImage, plan Plan) (bool, error) {
-	if plan.forcesTool {
+// It returns false when plan forces the tool build or builtCommon is true.
+func toolImageBuiltByOther(ctx context.Context, img image.ToolImage, plan Plan, builtCommon bool) (bool, error) {
+	if plan.forcesTool || builtCommon {
 		return false, nil
 	}
 	if plan.updatesTool {
@@ -205,16 +205,23 @@ func (b *Builder) lockImage(ctx context.Context, img lockable) (*image.HeldLock,
 }
 
 // buildCommonIfNeeded builds the common image when it is missing or the rebuild level asks for it.
-func (b *Builder) buildCommonIfNeeded(ctx context.Context) error {
+// It reports whether it built the image.
+func (b *Builder) buildCommonIfNeeded(ctx context.Context) (bool, error) {
 	exists, err := b.commonImage.Exists(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if exists && b.rebuildLevel < RebuildCommon {
-		return nil
+	if !mustBuildCommon(exists, b.rebuildLevel) {
+		return false, nil
 	}
 	b.log.Printf("building common image %s ...", b.commonImage.Name())
-	return b.commonImage.Build(ctx, b.rebuildLevel >= RebuildCommon, b.rebuildLevel == RebuildBase)
+	return true, b.commonImage.Build(ctx, b.rebuildLevel >= RebuildCommon, b.rebuildLevel == RebuildBase)
+}
+
+// mustBuildCommon reports whether a start must build the common image.
+// It must when the image is missing or level asks for it.
+func mustBuildCommon(exists bool, level RebuildLevel) bool {
+	return !exists || level >= RebuildCommon
 }
 
 // fetchVersionToInstall returns the latest tool version for a build.

@@ -69,6 +69,8 @@ Each image has its own lock. All tools share the common image. So a claude updat
 
 A start locks the lower layer first. One fixed order prevents two curb processes from waiting for each other forever.
 
+A start holds its locks until its tool build ends. So two tools that both need a new common image build one after the other. This case is rare. Releasing the common lock earlier was rejected. It needs a careful overlap of the two locks.
+
 Locks are file locks. curb holds no lock when the container starts.
 
 ## Decisions
