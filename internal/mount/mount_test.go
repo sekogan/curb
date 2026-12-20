@@ -364,6 +364,11 @@ func TestCheckMountsRefusesSystemSource(t *testing.T) {
 			Mount{HostPath: "/var", ContainerPath: "/x", Relabel: true},
 			"cannot mount '/var' at '/x': the source '/var' contains the host system path '/var/lib'",
 		},
+		{
+			"config mount",
+			Mount{HostPath: "/var/lib/x", ContainerPath: "/x", Relabel: true, ConfigPath: "/work/curb.yaml"},
+			"/work/curb.yaml: cannot mount '/var/lib/x' at '/x': the source '/var/lib/x' is inside the host system path '/var/lib'",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -429,6 +434,53 @@ func TestCheckMountsNamesHostPath(t *testing.T) {
 func TestCheckMountsChecksWorkspaceLast(t *testing.T) {
 	t.Parallel()
 	mounts := []Mount{{HostPath: "/data", ContainerPath: "/data"}}
+	want := "cannot use '/home' as the workspace: '/home' hides '/home/dev/.gitconfig'"
+	if err := CheckMounts(mounts, "/home", []string{"/home/dev/.gitconfig"}); err == nil || err.Error() != want {
+		t.Errorf("CheckMounts error = %v, want %q", err, want)
+	}
+}
+
+func TestCheckMountsNamesConfigPath(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		m    Mount
+		want string
+	}{
+		{
+			"config mount",
+			Mount{HostPath: "/etc", ContainerPath: "/etc", ConfigPath: "/home/u/.config/curb.yaml"},
+			"/home/u/.config/curb.yaml: cannot mount '/etc': '/etc' is a protected path",
+		},
+		{
+			"config mount at DEST",
+			Mount{HostPath: "/data", ContainerPath: "/usr", ConfigPath: "/work/curb.yaml"},
+			"/work/curb.yaml: cannot mount '/data' at '/usr': '/usr' is a protected path",
+		},
+		{
+			"config mount at workspace",
+			Mount{HostPath: "/data", ContainerPath: "/work", ConfigPath: "/work/curb.yaml"},
+			"/work/curb.yaml: cannot mount '/data' at '/work': the workspace is mounted there",
+		},
+		{
+			"command-line mount",
+			Mount{HostPath: "/etc", ContainerPath: "/etc"},
+			"cannot mount '/etc': '/etc' is a protected path",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if err := CheckMounts([]Mount{tc.m}, "/work", nil); err == nil || err.Error() != tc.want {
+				t.Errorf("CheckMounts error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestCheckMountsNamesNoConfigPathForWorkspace(t *testing.T) {
+	t.Parallel()
+	mounts := []Mount{{HostPath: "/data", ContainerPath: "/data", ConfigPath: "/home/curb.yaml"}}
 	want := "cannot use '/home' as the workspace: '/home' hides '/home/dev/.gitconfig'"
 	if err := CheckMounts(mounts, "/home", []string{"/home/dev/.gitconfig"}); err == nil || err.Error() != want {
 		t.Errorf("CheckMounts error = %v, want %q", err, want)

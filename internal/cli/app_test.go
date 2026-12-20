@@ -368,10 +368,22 @@ func TestToolCommandErrorOrder(t *testing.T) {
 			"{workspace}/curb.yaml: invalid mount spec 'c:d': 'd' is neither an absolute DEST nor ro/rw",
 		},
 		{
-			"file mounts before flag mounts",
+			"user file mounts before flag mounts",
 			"mounts: [/etc]\n", "",
 			[]string{"-m", "/usr"},
-			"cannot mount '/etc': '/etc' is a protected path",
+			"{home}/.config/curb.yaml: cannot mount '/etc': '/etc' is a protected path",
+		},
+		{
+			"workspace file mounts before flag mounts",
+			"", "mounts: [/etc]\n",
+			[]string{"-m", "/usr"},
+			"{workspace}/curb.yaml: cannot mount '/etc': '/etc' is a protected path",
+		},
+		{
+			"flag mount after file mounts",
+			"mounts: [~/.config]\n", "",
+			[]string{"-m", "/usr"},
+			"cannot mount '/usr': '/usr' is a protected path",
 		},
 		{
 			"default DEST before workspace",

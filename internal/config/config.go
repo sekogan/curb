@@ -102,6 +102,7 @@ func Default() Config {
 // the file. An empty file is valid. The mounts of a file add to the mounts
 // of earlier files. No file can remove them. A leading ~/ in a mount source
 // means the user home. A relative source is relative to the workspace.
+// Each mount has the path of its file as its ConfigPath.
 func Read(hostHomeDir, workspaceDir string) (Config, error) {
 	c := Default()
 	if err := c.readFile(userConfigPath(hostHomeDir), hostHomeDir, workspaceDir); err != nil {
@@ -116,7 +117,8 @@ func Read(hostHomeDir, workspaceDir string) (Config, error) {
 }
 
 // readFile applies the file at configPath on top of c. A missing file changes nothing.
-// The mounts of the file add to c.Mounts. A leading ~/ in a mount source becomes hostHomeDir.
+// The mounts of the file add to c.Mounts with configPath as their ConfigPath.
+// A leading ~/ in a mount source becomes hostHomeDir.
 // On error c stays unchanged.
 func (c *Config) readFile(configPath, hostHomeDir, workspaceDir string) error {
 	data, err := os.ReadFile(configPath)
@@ -138,6 +140,7 @@ func (c *Config) readFile(configPath, hostHomeDir, workspaceDir string) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", configPath, err)
 		}
+		m.ConfigPath = configPath
 		mounts = append(mounts, m)
 	}
 	if f.BaseImage != nil {

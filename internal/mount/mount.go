@@ -24,6 +24,9 @@ var containerSystemPaths = slices.Concat(systemPaths, []string{"/tmp", "/var/tmp
 type Mount struct {
 	HostPath, ContainerPath string
 	RW, Relabel             bool
+	// ConfigPath is the path of the configuration file that gave the mount.
+	// It is "" for a mount from the command line.
+	ConfigPath string
 }
 
 // ParseSpec turns SRC[:DEST][:ro|rw] into a relabelled Mount. A relative SRC is
@@ -86,9 +89,13 @@ func physicalPath(srcPath, workspaceDir string) (string, error) {
 // The host path of a relabelled mount must not equal, hold or lie inside the system paths.
 // The same rules hold for workspaceDir as a relabelled mount at its own path.
 // Each error is one line. It names the container path too when it differs from the host path.
+// An error of a mount with a ConfigPath starts with "<ConfigPath>: ".
 func CheckMounts(mounts []Mount, workspaceDir string, protectedPaths []string) error {
 	for _, m := range mounts {
 		if err := checkMount(m, workspaceDir, protectedPaths); err != nil {
+			if m.ConfigPath != "" {
+				return fmt.Errorf("%s: %w", m.ConfigPath, err)
+			}
 			return err
 		}
 	}
