@@ -25,26 +25,37 @@ type CommonBaseImage struct {
 // For example uid 1000 and node:lts-slim give curb2-common:uid-1000-node-lts-slim.
 func NewCommonBaseImage(e Engine, lockDir, base, user string, uid, gid int) CommonBaseImage {
 	return CommonBaseImage{
-		image: image{engine: e, name: "curb2-common:" + imageTag(uid, base), lockDir: lockDir},
-		base:  base,
-		user:  user,
-		uid:   uid,
-		gid:   gid,
+		image: image{
+			engine:     e,
+			name:       "curb2-common:" + imageTag(uid, base),
+			lockDir:    lockDir,
+			dockerfile: commonDockerfile,
+		},
+		base: base,
+		user: user,
+		uid:  uid,
+		gid:  gid,
 	}
 }
 
-// Build builds the common image.
+// ReadID reads the ID of the common image. A changed image has a new ID.
+func (c CommonBaseImage) ReadID(ctx context.Context) (string, error) {
+	return c.engine.ReadImageID(ctx, c.name)
+}
+
+// Build builds the common image with the hash of its Dockerfile as the label curb2.dockerfile.
 // noCache rebuilds every step. pull pulls base again. The caller must hold the lock of this image.
 func (c CommonBaseImage) Build(ctx context.Context, noCache, pull bool) error {
 	return c.engine.BuildImage(ctx, podman.BuildOptions{
 		Tag:        c.name,
-		Dockerfile: commonDockerfile,
+		Dockerfile: c.dockerfile,
 		Args: []string{
 			"BASE_IMAGE=" + c.base,
 			"USER_UID=" + strconv.Itoa(c.uid),
 			"USER_GID=" + strconv.Itoa(c.gid),
 			"USER_NAME=" + c.user,
 		},
+		Labels:  []string{dockerfileLabel + "=" + dockerfileHash(c.dockerfile)},
 		NoCache: noCache,
 		Pull:    pull,
 	})
@@ -53,9 +64,8 @@ func (c CommonBaseImage) Build(ctx context.Context, noCache, pull bool) error {
 // ToolImage is one tool installed on top of a common image.
 type ToolImage struct {
 	image
-	common     string
-	user       string
-	dockerfile string
+	common string
+	user   string
 }
 
 // NewToolImage returns the image of the named tool with dockerfile on common.
@@ -68,13 +78,13 @@ type ToolImage struct {
 func NewToolImage(common CommonBaseImage, tool, dockerfile string) ToolImage {
 	return ToolImage{
 		image: image{
-			engine:  common.engine,
-			name:    "curb2-" + tool + ":" + imageTag(common.uid, common.base),
-			lockDir: common.lockDir,
+			engine:     common.engine,
+			name:       "curb2-" + tool + ":" + imageTag(common.uid, common.base),
+			lockDir:    common.lockDir,
+			dockerfile: dockerfile,
 		},
-		common:     common.name,
-		user:       common.user,
-		dockerfile: dockerfile,
+		common: common.name,
+		user:   common.user,
 	}
 }
 
@@ -83,10 +93,18 @@ func (t ToolImage) ReadVersion(ctx context.Context) (string, error) {
 	return t.engine.ReadImageLabel(ctx, t.name, versionLabel)
 }
 
+// ReadCommonID reads the curb2.common-id label of the image.
+// It is the ID of the common image below it. It is "" when the image has no such label.
+func (t ToolImage) ReadCommonID(ctx context.Context) (string, error) {
+	return t.engine.ReadImageLabel(ctx, t.name, commonIDLabel)
+}
+
 // Build builds the tool image with version as TOOL_VERSION and as the label curb2.version.
+// commonID is the ID of the current common image. It becomes the label curb2.common-id.
+// The label curb2.dockerfile gets the hash of the Dockerfile.
 // noCache rebuilds every step.
 // An empty version installs the default version of the tool. The caller must hold the lock of this image.
-func (t ToolImage) Build(ctx context.Context, version string, noCache bool) error {
+func (t ToolImage) Build(ctx context.Context, version, commonID string, noCache bool) error {
 	return t.engine.BuildImage(ctx, podman.BuildOptions{
 		Tag:        t.name,
 		Dockerfile: t.dockerfile,
@@ -95,7 +113,11 @@ func (t ToolImage) Build(ctx context.Context, version string, noCache bool) erro
 			"USER_NAME=" + t.user,
 			"TOOL_VERSION=" + version,
 		},
-		Labels:  []string{versionLabel + "=" + version},
+		Labels: []string{
+			versionLabel + "=" + version,
+			dockerfileLabel + "=" + dockerfileHash(t.dockerfile),
+			commonIDLabel + "=" + commonID,
+		},
 		NoCache: noCache,
 	})
 }

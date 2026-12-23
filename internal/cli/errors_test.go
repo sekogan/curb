@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -20,13 +24,21 @@ const (
 
 type fakeEngine struct {
 	mu       sync.Mutex
-	images   map[string]string
+	images   map[string]map[string]string
 	buildErr error
 	labelErr error
 }
 
-func newFakeEngine(images map[string]string) *fakeEngine {
-	return &fakeEngine{images: images}
+// newFakeEngine returns an engine with current images.
+// The tool image has the version 1.0.0. The engine keeps only the images in names.
+func newFakeEngine(t *testing.T, names ...string) *fakeEngine {
+	t.Helper()
+	e := &fakeEngine{images: map[string]map[string]string{}}
+	if err := planAndBuildImages(context.Background(), imagebuilder.New(demoConfig(t, e, "1.0.0", nil, newLogger(io.Discard)))); err != nil {
+		t.Fatal(err)
+	}
+	maps.DeleteFunc(e.images, func(name string, _ map[string]string) bool { return !slices.Contains(names, name) })
+	return e
 }
 
 func (e *fakeEngine) ImageExists(_ context.Context, name string) (bool, error) {
@@ -36,17 +48,21 @@ func (e *fakeEngine) ImageExists(_ context.Context, name string) (bool, error) {
 	return ok, nil
 }
 
-func (e *fakeEngine) ReadImageLabel(_ context.Context, name, _ string) (string, error) {
+func (e *fakeEngine) ReadImageLabel(_ context.Context, name, key string) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.labelErr != nil {
 		return "", e.labelErr
 	}
-	version, ok := e.images[name]
+	labels, ok := e.images[name]
 	if !ok {
 		return "", errors.New("no image " + name)
 	}
-	return version, nil
+	return labels[key], nil
+}
+
+func (e *fakeEngine) ReadImageID(_ context.Context, name string) (string, error) {
+	return "id of " + name, nil
 }
 
 func (e *fakeEngine) BuildImage(_ context.Context, b podman.BuildOptions) error {
@@ -55,13 +71,12 @@ func (e *fakeEngine) BuildImage(_ context.Context, b podman.BuildOptions) error 
 	if e.buildErr != nil {
 		return e.buildErr
 	}
-	version := ""
-	for _, arg := range b.Args {
-		if v, ok := strings.CutPrefix(arg, "TOOL_VERSION="); ok {
-			version = v
-		}
+	labels := map[string]string{}
+	for _, label := range b.Labels {
+		key, value, _ := strings.Cut(label, "=")
+		labels[key] = value
 	}
-	e.images[b.Tag] = version
+	e.images[b.Tag] = labels
 	return nil
 }
 
@@ -85,20 +100,23 @@ var errOffline = errors.New("offline")
 func newDemoBuilder(t *testing.T, e *fakeEngine, fetchErr error) (*app, *imagebuilder.Builder, *syncBuffer) {
 	t.Helper()
 	a := newTestApp(t, "", nil)
-	demo := fetchedTool{Tool: demoTool(t, "http://127.0.0.1/"), latest: "2.0.0", err: fetchErr}
-	cfg := imagebuilder.Config{
+	return a, imagebuilder.New(demoConfig(t, e, "2.0.0", fetchErr, a.log)), a.stderr.(*syncBuffer)
+}
+
+func demoConfig(t *testing.T, e *fakeEngine, latest string, fetchErr error, logger *log.Logger) imagebuilder.Config {
+	t.Helper()
+	return imagebuilder.Config{
 		Engine:       e,
 		LockDir:      t.TempDir(),
 		BaseImage:    "node:lts-slim",
 		User:         "dev",
 		UID:          1000,
 		GID:          1000,
-		Tool:         demo,
+		Tool:         fetchedTool{Tool: demoTool(t, "http://127.0.0.1/"), latest: latest, err: fetchErr},
 		RebuildLevel: imagebuilder.NoRebuild,
 		AutoUpdate:   true,
-		Log:          a.log,
+		Log:          logger,
 	}
-	return a, imagebuilder.New(cfg), a.stderr.(*syncBuffer)
 }
 
 func planAndBuildImages(ctx context.Context, b *imagebuilder.Builder) error {
@@ -165,7 +183,7 @@ func TestHandleImageBuildError(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			a, b, stderr := newDemoBuilder(t, newFakeEngine(map[string]string{}), nil)
+			a, b, stderr := newDemoBuilder(t, newFakeEngine(t), nil)
 			enterWaits := 0
 			a.waitForEnter = func() { enterWaits++ }
 			code, stops := endImageSteps(t, a, tt.err, b, tt.noRun)
@@ -186,10 +204,11 @@ func TestImageStepErrorsReachTheUser(t *testing.T) {
 	t.Parallel()
 	building := "curb: building demo image " + testToolImage + " ...\n"
 	failedLine := "curb: update of " + testToolImage + " failed, starting the old image\n"
-	stale := map[string]string{testCommonImage: "", testToolImage: "1.0.0"}
+	stale := []string{testCommonImage, testToolImage}
 	tests := []struct {
 		name        string
-		images      map[string]string
+		images      []string
+		dropsHash   bool
 		fetchErr    error
 		labelErr    error
 		buildErr    error
@@ -202,14 +221,19 @@ func TestImageStepErrorsReachTheUser(t *testing.T) {
 		{name: "failed check", images: stale, fetchErr: errOffline, stderr: "curb: offline\ncurb: cannot check for a demo update, starting the current image\n", enterWaits: 1},
 		{name: "failed label read", images: stale, labelErr: errors.New("no label"), stderr: "curb: no label\n" + failedLine, enterWaits: 1},
 		{name: "failed update build", images: stale, buildErr: errors.New("no space"), stderr: building + "curb: no space\n" + failedLine, enterWaits: 1},
+		{name: "failed Dockerfile rebuild", images: stale, dropsHash: true, fetchErr: errOffline, buildErr: errors.New("no space"),
+			stderr: "curb: cannot check the latest demo version, installing 1.0.0 again\n" + building + "curb: no space\n" + failedLine, enterWaits: 1},
 		{name: "interrupted update", images: stale, buildErr: errors.New("killed"), interrupted: true, stderr: building + "curb: update of " + testToolImage + " interrupted, starting the old image\n"},
-		{name: "failed first build", images: map[string]string{testCommonImage: ""}, buildErr: errors.New("no space"), code: 1, stops: true, stderr: building + "curb: no space\n"},
-		{name: "interrupted first build", images: map[string]string{testCommonImage: ""}, buildErr: errors.New("killed"), interrupted: true, code: exitInterrupted, stops: true, stderr: building},
+		{name: "failed first build", images: []string{testCommonImage}, buildErr: errors.New("no space"), code: 1, stops: true, stderr: building + "curb: no space\n"},
+		{name: "interrupted first build", images: []string{testCommonImage}, buildErr: errors.New("killed"), interrupted: true, code: exitInterrupted, stops: true, stderr: building},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			e := newFakeEngine(tt.images)
+			e := newFakeEngine(t, tt.images...)
+			if tt.dropsHash {
+				delete(e.images[testToolImage], "curb2.dockerfile")
+			}
 			e.labelErr = tt.labelErr
 			e.buildErr = tt.buildErr
 			a, b, stderr := newDemoBuilder(t, e, tt.fetchErr)

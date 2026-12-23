@@ -81,6 +81,7 @@ func TestArgs(t *testing.T) {
 		{"exists", existsArgs("curb2-claude:x"), []string{"image", "exists", "curb2-claude:x"}},
 		{"label", labelArgs("img", "curb2.version"),
 			[]string{"image", "inspect", "--format", `{{index .Labels "curb2.version"}}`, "img"}},
+		{"id", idArgs("img"), []string{"image", "inspect", "--format", "{{.ID}}", "img"}},
 		{"prune", pruneArgs("curb2.managed=true"),
 			[]string{"image", "prune", "-f", "--filter", "label=curb2.managed=true"}},
 		{"build plain", buildArgs(BuildOptions{Tag: "t:1"}, "/ctx"),
@@ -152,6 +153,25 @@ func TestReadImageLabelFailure(t *testing.T) {
 	_, err := cli.ReadImageLabel(context.Background(), "img", "curb2.version")
 	exitErr, ok := errors.AsType[*exec.ExitError](err)
 	if !ok || exitErr.ExitCode() != 125 {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestReadImageID(t *testing.T) {
+	t.Parallel()
+	cli, fakeDir := fakePodman(t, "echo 0123abcd")
+	got, err := cli.ReadImageID(context.Background(), "img")
+	if err != nil || got != "0123abcd" {
+		t.Fatalf("ReadImageID = %q, %v, want 0123abcd, nil", got, err)
+	}
+	checkArgs(t, fakeDir, idArgs("img"))
+}
+
+func TestReadImageIDFailure(t *testing.T) {
+	t.Parallel()
+	cli, _ := fakePodman(t, "exit 125")
+	_, err := cli.ReadImageID(context.Background(), "img")
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); !ok || exitErr.ExitCode() != 125 {
 		t.Fatalf("got %v", err)
 	}
 }

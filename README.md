@@ -2,7 +2,7 @@
 
 Sandbox runner for AI coding agents. Curb your AI's enthusiasm.
 
-curb runs each tool in an isolated [Podman](https://podman.io/) container. The container mounts your current project as the workspace. curb builds the container image at the first start and reuses it later. It rebuilds the tool layer when the tool has a new release. Configuration and credentials are mounted from the host. So they persist across starts.
+curb runs each tool in an isolated [Podman](https://podman.io/) container. The container mounts your current project as the workspace. curb builds the container image at the first start and reuses it later. It rebuilds the tool layer when the tool has a new release. It rebuilds the images when a new curb changes their Dockerfiles. Configuration and credentials are mounted from the host. So they persist across starts.
 
 The project directory is mounted at the same path as on the host, with symlinks resolved. So Claude Code keeps sessions, memory and prompt history per project. Container and host sessions of one project share them. curb refuses a directory that would hide paths the container needs. Examples are `/` and your home directory. It also refuses a host system directory such as `/usr` and anything under it.
 
@@ -79,7 +79,13 @@ The `mounts` of the workspace file add to the `mounts` of the user file. They ne
 
 At each start curb checks for a new release of the tool. If there is one, curb rebuilds the tool layer first. You see the build output and wait. The image turns off the tool's own updater. Its download would be lost when the container exits. To turn the update off, set `auto-update: false` in `curb.yaml` or pass `--no-auto-update`. Parallel starts build only once.
 
+A new curb can bring changed Dockerfiles. curb compares them with the images at each start. If they differ, curb rebuilds the images with the podman cache. This check needs no network. It runs even when the update is off. The rebuild then keeps the installed tool version. An image from an older curb without the needed labels is rebuilt once.
+
+All tools on one base image share a common image below the tool layer. When the common image is rebuilt, each tool gets its rebuild at its own next start. This also happens after `--rebuild=curb` or `--rebuild=base` with another tool.
+
 The check can fail, for example without network. The update itself can fail too. In both cases curb shows the error and waits for Enter. Then it starts the image it has. Ctrl+C in that wait ends curb. curb does not wait under `--no-run` or without a terminal. Ctrl+C during the update skips it.
+
+A failed check does not stop the rebuild for a changed Dockerfile. curb then prints a line and installs the installed tool version again. This is not a failed update.
 
 `--rebuild` rebuilds the image without cache. Its value says how deep the rebuild goes:
 
@@ -91,7 +97,7 @@ The check can fail, for example without network. The update itself can fail too.
 
 `base` fails for a base image that exists only locally.
 
-`--no-run` builds the missing images. It also updates the tool layer unless the update is off. With `--rebuild` it rebuilds the image instead. Then it exits without starting the tool. The exit code is not zero if the check or the update failed. It ignores arguments after `--`. So a script can add it to any command line it already uses.
+`--no-run` builds the missing images. It rebuilds images with a changed Dockerfile. It also updates the tool layer unless the update is off. With `--rebuild` it rebuilds the image instead. Then it exits without starting the tool. The exit code is not zero if the check or the update failed. It ignores arguments after `--`. So a script can add it to any command line it already uses.
 
 To avoid the wait at the first start of the day, run `--no-run` from cron:
 

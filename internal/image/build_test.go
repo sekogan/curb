@@ -51,6 +51,7 @@ func TestCommonBuild(t *testing.T) {
 				"USER_GID=1001",
 				"USER_NAME=alice",
 			},
+			Labels:  []string{"curb2.dockerfile=" + dockerfileHash(commonDockerfile)},
 			NoCache: flags.noCache,
 			Pull:    flags.pull,
 		}}
@@ -71,7 +72,7 @@ func TestToolBuild(t *testing.T) {
 	}{{"1.2.3", false}, {"", true}} {
 		e := newFakeEngine()
 		_, ti := newTestImages(e, "/locks")
-		if err := ti.Build(context.Background(), tt.version, tt.noCache); err != nil {
+		if err := ti.Build(context.Background(), tt.version, "c1", tt.noCache); err != nil {
 			t.Fatal(err)
 		}
 		want := []podman.BuildOptions{{
@@ -82,7 +83,11 @@ func TestToolBuild(t *testing.T) {
 				"USER_NAME=alice",
 				"TOOL_VERSION=" + tt.version,
 			},
-			Labels:  []string{"curb2.version=" + tt.version},
+			Labels: []string{
+				"curb2.version=" + tt.version,
+				"curb2.dockerfile=bb57c7da220a8753d7bdabac0d3afdb6efa742e4c736c5bc93ab40dfd5e23b9b",
+				"curb2.common-id=c1",
+			},
 			NoCache: tt.noCache,
 		}}
 		if !reflect.DeepEqual(e.builds, want) {
@@ -99,8 +104,56 @@ func TestBuildError(t *testing.T) {
 	if err := c.Build(context.Background(), false, false); !errors.Is(err, e.err) {
 		t.Errorf("common Build error = %v, want %v", err, e.err)
 	}
-	if err := ti.Build(context.Background(), "1.0", false); !errors.Is(err, e.err) {
+	if err := ti.Build(context.Background(), "1.0", "c1", false); !errors.Is(err, e.err) {
 		t.Errorf("tool Build error = %v, want %v", err, e.err)
+	}
+}
+
+func TestHasCurrentDockerfile(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e := newFakeEngine()
+	c, ti := newTestImages(e, "/locks")
+	if err := errors.Join(c.Build(ctx, false, false), ti.Build(ctx, "1.0", "c1", false)); err != nil {
+		t.Fatal(err)
+	}
+	changed := NewToolImage(c, "x", "FROM scratch\n\n")
+	unlabelled := NewToolImage(c, "y", "FROM scratch\n")
+	e.images[unlabelled.Name()] = map[string]string{}
+	tests := []struct {
+		name string
+		img  image
+		want bool
+	}{
+		{"common image", c.image, true},
+		{"tool image", ti.image, true},
+		{"changed Dockerfile", changed.image, false},
+		{"missing label", unlabelled.image, false},
+	}
+	for _, tt := range tests {
+		if got, err := tt.img.HasCurrentDockerfile(ctx); err != nil || got != tt.want {
+			t.Errorf("%s: HasCurrentDockerfile = %v, %v, want %v, nil", tt.name, got, err, tt.want)
+		}
+	}
+	e.err = errors.New("podman failed")
+	if got, err := c.HasCurrentDockerfile(ctx); got || !errors.Is(err, e.err) {
+		t.Errorf("HasCurrentDockerfile = %v, %v, want false, %v", got, err, e.err)
+	}
+}
+
+func TestReadCommonID(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	c, ti := newTestImages(newFakeEngine(), "/locks")
+	id, err := c.ReadID(ctx)
+	if err != nil || id == "" {
+		t.Fatalf("ReadID = %q, %v, want an ID", id, err)
+	}
+	if err := ti.Build(ctx, "1.0", id, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ti.ReadCommonID(ctx); err != nil || got != id {
+		t.Errorf("ReadCommonID = %q, %v, want %q, nil", got, err, id)
 	}
 }
 

@@ -56,12 +56,17 @@ All tests run in parallel. Go does not allow a parallel test to change the envir
 
 - Podman holds the only lasting state. This state is the images and their labels.
 - A label on each tool image records its tool version. Updates are decided against it.
+- Labels also record which Dockerfile an image comes from and which common image a tool image sits on. An image is stale when either has changed.
 - A tool Dockerfile is a contract between `image` and its tool package.
 - Tool data lives in the host home. So it survives between runs.
 
 ## Image builds
 
 The build flow of a start is apart from the images. The flow needs the version check and the user output. Inside `image` it would tie the images to starts.
+
+A new curb can bring new Dockerfiles. So a start rebuilds a stale image even when the auto-update is off. The auto-update setting covers only the tool version. With it off, the rebuild keeps the installed version.
+
+A start rebuilds at most the common image and the image of its own tool. When the common image changes, the other tools follow at their next start.
 
 A build is planned without locks. Under the locks the images are checked again. So parallel starts build an image only once.
 
@@ -93,13 +98,13 @@ These would break the shape:
 
 - a background process such as a background rebuild
 - a file that records the state of an image or the latest version
-- an image that curb builds without its label
+- an image that curb builds without the label that marks it as built by curb
 
 ### No offline mode
 
 The tools need the network to do any work. So a start without network is a fault, not a use case. curb assumes that the network works. It has no special handling for a missing network.
 
-A failed version check is a failed update like any other. The start goes on with the existing image. Retries and timeouts are allowed.
+A failed version check is a failed update like any other. The start goes on with the existing image. The rebuild of a stale image goes on with the installed version. Retries and timeouts are allowed.
 
 Rejected alternatives:
 

@@ -265,6 +265,7 @@ Tools: %[1]s
 
 curb builds the container image at the first start. At each start it checks
 for a new release of the tool. It rebuilds the tool layer when there is one.
+It also rebuilds the images when their Dockerfiles in curb have changed.
 
 Commands:
   help    Show this help message.
@@ -299,13 +300,15 @@ Options:
                                curb  everything curb adds to the base image
                                base  pull the base image, then rebuild
                                      everything
-  --no-run                   Build missing images. Update the tool layer
-                             unless the update is off. With --rebuild,
+  --no-run                   Build missing images and images with a changed
+                             Dockerfile. Update the tool layer unless the
+                             update is off. With --rebuild,
                              rebuild instead. Then exit without starting
                              the tool. Exit non-zero if the check or the
                              update failed. Arguments after -- are ignored.
   --no-auto-update           Do not check for a new release of the tool
-                             (default: check at each start)
+                             (default: check at each start). Images with a
+                             changed Dockerfile still get rebuilt.
   -h, --help                 Show this help message
   --version                  Show the version (only as the first argument)
 

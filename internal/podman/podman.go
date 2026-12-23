@@ -47,6 +47,15 @@ func (c CLI) ReadImageLabel(ctx context.Context, image, key string) (string, err
 	return strings.TrimRight(out, "\n"), nil
 }
 
+// ReadImageID reads the ID of the image.
+func (c CLI) ReadImageID(ctx context.Context, image string) (string, error) {
+	out, err := c.output(ctx, idArgs(image))
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(out, "\n"), nil
+}
+
 // BuildImage builds the image that b describes.
 // The build output goes to the stdout and stderr of the process.
 func (c CLI) BuildImage(ctx context.Context, b BuildOptions) error {
@@ -79,6 +88,10 @@ func existsArgs(image string) []string {
 
 func labelArgs(image, key string) []string {
 	return []string{"image", "inspect", "--format", fmt.Sprintf("{{index .Labels %q}}", key), image}
+}
+
+func idArgs(image string) []string {
+	return []string{"image", "inspect", "--format", "{{.ID}}", image}
 }
 
 func buildArgs(b BuildOptions, contextDir string) []string {

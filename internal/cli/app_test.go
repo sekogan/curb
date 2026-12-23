@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -707,15 +708,28 @@ func TestRunStopsAtFailedImageCheck(t *testing.T) {
 	}
 }
 
+// fileHash returns the SHA-256 of the file p in hex.
+func fileHash(t *testing.T, p string) string {
+	t.Helper()
+	data, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
 func TestToolCommandWithCurrentImagesStopsForNoRun(t *testing.T) {
 	t.Parallel()
 	d := newTestDirs(t, "", "")
 	a := d.app(t)
 	a.podmanCommand = filepath.Join(t.TempDir(), "podman")
 	script := "#!/bin/sh\n" +
-		"case \"$1 $2\" in\n" +
-		"'image exists') exit 0 ;;\n" +
-		"'image inspect') echo 2.0.0 ;;\n" +
+		"case \"$1 $2 $4 $5\" in\n" +
+		"'image exists '*) exit 0 ;;\n" +
+		"'image inspect '*curb2.version*) echo 2.0.0 ;;\n" +
+		"'image inspect '*curb2.dockerfile*curb2-common:*) echo " + fileHash(t, "../image/Dockerfile.common") + " ;;\n" +
+		"'image inspect '*curb2.dockerfile*) printf 'FROM x' | sha256sum | cut -d ' ' -f 1 ;;\n" +
+		"'image inspect '*) echo 0123abcd ;;\n" +
 		"*) exit 1 ;;\n" +
 		"esac\n"
 	if err := os.WriteFile(a.podmanCommand, []byte(script), 0o755); err != nil {

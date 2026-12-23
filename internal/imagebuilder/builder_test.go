@@ -8,11 +8,14 @@ import (
 	"log"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/sekogan/curb/internal/image"
 	"github.com/sekogan/curb/internal/podman"
 )
 
@@ -26,9 +29,15 @@ type fakeBuild struct {
 	noCache, pull bool
 }
 
+type fakeImage struct {
+	id     string
+	labels map[string]string
+}
+
 type fakeEngine struct {
 	mu        sync.Mutex
-	images    map[string]string
+	images    map[string]fakeImage
+	lastID    int
 	builds    []fakeBuild
 	prunes    int
 	existsErr error
@@ -37,8 +46,16 @@ type fakeEngine struct {
 	labelErr  error
 }
 
-func newFakeEngine(images map[string]string) *fakeEngine {
-	return &fakeEngine{images: images}
+// newFakeEngine returns an engine with current images. versions maps the image names to tool versions.
+// A tool image without a common image has an empty curb2.common-id label.
+func newFakeEngine(versions map[string]string) *fakeEngine {
+	e := &fakeEngine{images: map[string]fakeImage{}}
+	for _, name := range []string{testCommonImage, testToolImage} {
+		if version, ok := versions[name]; ok {
+			e.setImage(name, version)
+		}
+	}
+	return e
 }
 
 func (e *fakeEngine) ImageExists(_ context.Context, name string) (bool, error) {
@@ -57,14 +74,21 @@ func (e *fakeEngine) ReadImageLabel(_ context.Context, name, key string) (string
 	if e.labelErr != nil {
 		return "", e.labelErr
 	}
-	if key != "curb2.version" {
-		return "", errors.New("unexpected label " + key)
-	}
-	version, ok := e.images[name]
+	img, ok := e.images[name]
 	if !ok {
 		return "", errors.New("no image " + name)
 	}
-	return version, nil
+	return img.labels[key], nil
+}
+
+func (e *fakeEngine) ReadImageID(_ context.Context, name string) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	img, ok := e.images[name]
+	if !ok {
+		return "", errors.New("no image " + name)
+	}
+	return img.id, nil
 }
 
 func (e *fakeEngine) BuildImage(_ context.Context, b podman.BuildOptions) error {
@@ -80,8 +104,19 @@ func (e *fakeEngine) BuildImage(_ context.Context, b podman.BuildOptions) error 
 		}
 	}
 	e.builds = append(e.builds, fakeBuild{tag: b.Tag, version: version, noCache: b.NoCache, pull: b.Pull})
-	e.images[b.Tag] = version
+	e.storeImage(b)
 	return nil
+}
+
+// storeImage stores the image of b under a new ID. The caller must hold mu.
+func (e *fakeEngine) storeImage(b podman.BuildOptions) {
+	labels := map[string]string{}
+	for _, label := range b.Labels {
+		key, value, _ := strings.Cut(label, "=")
+		labels[key] = value
+	}
+	e.lastID++
+	e.images[b.Tag] = fakeImage{id: strconv.Itoa(e.lastID), labels: labels}
 }
 
 func (e *fakeEngine) PruneImages(_ context.Context, label string) error {
@@ -94,10 +129,51 @@ func (e *fakeEngine) PruneImages(_ context.Context, label string) error {
 	return e.pruneErr
 }
 
+// otherProcess builds images on the engine without a record in builds.
+type otherProcess struct{ *fakeEngine }
+
+func (o otherProcess) BuildImage(_ context.Context, b podman.BuildOptions) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.storeImage(b)
+	return nil
+}
+
+// setImage builds the image name as another process does. version is the version of a tool image.
 func (e *fakeEngine) setImage(name, version string) {
+	ctx := context.Background()
+	common := image.NewCommonBaseImage(otherProcess{e}, "", "node:lts-slim", "dev", 1000, 1000)
+	if name == common.Name() {
+		_ = common.Build(ctx, false, false)
+		return
+	}
+	commonID, _ := common.ReadID(ctx)
+	_ = image.NewToolImage(common, "demo", latest.Dockerfile()).Build(ctx, version, commonID, false)
+}
+
+// setToolImageOnOldCommon builds the tool image as another process does on a replaced common image.
+func (e *fakeEngine) setToolImageOnOldCommon(version string) {
+	e.setImage(testToolImage, version)
+	e.setLabel(testToolImage, "curb2.common-id", "old")
+}
+
+func (e *fakeEngine) removeImage(name string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.images[name] = version
+	delete(e.images, name)
+}
+
+// setLabel changes one label of the image name. An empty value stands for a missing label.
+func (e *fakeEngine) setLabel(name, key, value string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.images[name].labels[key] = value
+}
+
+func (e *fakeEngine) readLabel(name, key string) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.images[name].labels[key]
 }
 
 func (e *fakeEngine) buildsAndPrunes() ([]fakeBuild, int) {
@@ -203,7 +279,7 @@ func TestImageSteps(t *testing.T) {
 		{
 			name:       "missing common image forces the tool image",
 			images:     map[string]string{testToolImage: "2.0.0"},
-			wantPlan:   Plan{buildsCommon: true, buildsTool: true, toolVersion: "2.0.0"},
+			wantPlan:   Plan{buildsCommon: true, buildsTool: true, updatesTool: true, toolVersion: "2.0.0"},
 			wantBuilds: []fakeBuild{{tag: testCommonImage}, {tag: testToolImage, version: "2.0.0"}},
 			wantPrunes: 1,
 		},
@@ -250,7 +326,7 @@ func TestImageSteps(t *testing.T) {
 			name:       "stale image",
 			images:     map[string]string{testCommonImage: "", testToolImage: "1.0.0"},
 			autoUpdate: true,
-			wantPlan:   Plan{buildsTool: true, updatesTool: true, toolVersion: "2.0.0"},
+			wantPlan:   Plan{buildsTool: true, updatesTool: true, changesVersion: true, toolVersion: "2.0.0"},
 			wantBuilds: []fakeBuild{{tag: testToolImage, version: "2.0.0"}},
 			wantPrunes: 1,
 			wantOut:    []string{"building demo image " + testToolImage + " ..."},
@@ -259,7 +335,7 @@ func TestImageSteps(t *testing.T) {
 			name:       "image without a version label is stale",
 			images:     map[string]string{testCommonImage: "", testToolImage: ""},
 			autoUpdate: true,
-			wantPlan:   Plan{buildsTool: true, updatesTool: true, toolVersion: "2.0.0"},
+			wantPlan:   Plan{buildsTool: true, updatesTool: true, changesVersion: true, toolVersion: "2.0.0"},
 			wantBuilds: []fakeBuild{{tag: testToolImage, version: "2.0.0"}},
 			wantPrunes: 1,
 		},
@@ -267,7 +343,7 @@ func TestImageSteps(t *testing.T) {
 			name:     "auto update off",
 			images:   map[string]string{testCommonImage: "", testToolImage: "1.0.0"},
 			tool:     offline,
-			wantPlan: Plan{},
+			wantPlan: Plan{updatesTool: true},
 		},
 		{
 			name:       "failed check",
@@ -282,7 +358,7 @@ func TestImageSteps(t *testing.T) {
 			images:     map[string]string{testCommonImage: "", testToolImage: "1.0.0"},
 			autoUpdate: true,
 			pruneErr:   errors.New("busy"),
-			wantPlan:   Plan{buildsTool: true, updatesTool: true, toolVersion: "2.0.0"},
+			wantPlan:   Plan{buildsTool: true, updatesTool: true, changesVersion: true, toolVersion: "2.0.0"},
 			wantBuilds: []fakeBuild{{tag: testToolImage, version: "2.0.0"}},
 			wantPrunes: 1,
 			wantOut:    []string{"cannot remove the old images"},
@@ -526,6 +602,211 @@ func TestBuildUnderLocksAfterOtherBuiltBoth(t *testing.T) {
 	}
 	if builds, prunes := e.buildsAndPrunes(); len(builds) != 0 || prunes != 0 {
 		t.Errorf("builds %+v and prunes %d, want none", builds, prunes)
+	}
+}
+
+const (
+	building          = "building demo image " + testToolImage + " ...\n"
+	buildingCommon    = "building common image " + testCommonImage + " ...\n"
+	oldDockerfileHash = "0123"
+)
+
+func TestStaleDockerfile(t *testing.T) {
+	t.Parallel()
+	const reinstalling = "cannot check the latest demo version, installing 1.0.0 again\n"
+	toolBuild := func(version string) fakeBuild { return fakeBuild{tag: testToolImage, version: version} }
+	commonBuild := fakeBuild{tag: testCommonImage}
+	tests := []struct {
+		name       string
+		image      string
+		key, value string
+		installed  string
+		autoUpdate bool
+		rebuild    RebuildLevel
+		tool       Tool
+		wantBuilds []fakeBuild
+		wantOut    string
+	}{
+		{name: "missing tool label", image: testToolImage, key: "curb2.dockerfile", installed: "1.0.0", tool: offline, wantBuilds: []fakeBuild{toolBuild("1.0.0")}, wantOut: building},
+		{name: "changed tool label", image: testToolImage, key: "curb2.dockerfile", value: oldDockerfileHash, installed: "1.0.0", tool: offline, wantBuilds: []fakeBuild{toolBuild("1.0.0")}, wantOut: building},
+		{name: "missing common label", image: testCommonImage, key: "curb2.dockerfile", installed: "1.0.0", tool: offline, wantBuilds: []fakeBuild{commonBuild, toolBuild("1.0.0")}, wantOut: buildingCommon + building},
+		{name: "changed common label", image: testCommonImage, key: "curb2.dockerfile", value: oldDockerfileHash, installed: "1.0.0", tool: offline, wantBuilds: []fakeBuild{commonBuild, toolBuild("1.0.0")}, wantOut: buildingCommon + building},
+		{name: "tool image on an old common image", image: testToolImage, key: "curb2.common-id", value: "old", installed: "1.0.0", tool: offline, wantBuilds: []fakeBuild{toolBuild("1.0.0")}, wantOut: building},
+		{name: "same version with auto update", image: testToolImage, key: "curb2.dockerfile", installed: "2.0.0", autoUpdate: true, tool: latest, wantBuilds: []fakeBuild{toolBuild("2.0.0")}, wantOut: building},
+		{name: "new version with auto update", image: testToolImage, key: "curb2.dockerfile", installed: "1.0.0", autoUpdate: true, tool: latest, wantBuilds: []fakeBuild{toolBuild("2.0.0")}, wantOut: building},
+		{name: "new version with auto update off", image: testToolImage, key: "curb2.dockerfile", installed: "1.0.0", tool: latest, wantBuilds: []fakeBuild{toolBuild("1.0.0")}, wantOut: building},
+		{name: "failed fetch", image: testToolImage, key: "curb2.dockerfile", installed: "1.0.0", autoUpdate: true, tool: offline, wantBuilds: []fakeBuild{toolBuild("1.0.0")}, wantOut: reinstalling + building},
+		{name: "unknown installed version", image: testToolImage, key: "curb2.dockerfile", tool: latest, wantBuilds: []fakeBuild{toolBuild("2.0.0")}, wantOut: building},
+		{name: "forced tool build with a stale common image", image: testCommonImage, key: "curb2.dockerfile", installed: "1.0.0", rebuild: RebuildTool, tool: latest, wantBuilds: []fakeBuild{commonBuild, {tag: testToolImage, version: "2.0.0", noCache: true}}, wantOut: buildingCommon + building},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := newFakeEngine(map[string]string{testCommonImage: "", testToolImage: tt.installed})
+			e.setLabel(tt.image, tt.key, tt.value)
+			b, stderr := newDemoBuilder(t, e)
+			b.autoUpdate = tt.autoUpdate
+			b.rebuildLevel = tt.rebuild
+			b.tool = tt.tool
+			if _, err := planAndBuildImages(context.Background(), b); err != nil {
+				t.Fatal(err)
+			}
+			checkBuilds(t, e, tt.wantBuilds)
+			if got := stderr.String(); got != tt.wantOut {
+				t.Errorf("output %q, want %q", got, tt.wantOut)
+			}
+			wantVersion := tt.wantBuilds[len(tt.wantBuilds)-1].version
+			if got := e.readLabel(testToolImage, "curb2.version"); got != wantVersion {
+				t.Errorf("version label %q, want %q", got, wantVersion)
+			}
+			b.autoUpdate = false
+			b.rebuildLevel = NoRebuild
+			if _, err := planAndBuildImages(context.Background(), b); err != nil {
+				t.Fatal(err)
+			}
+			checkBuilds(t, e, tt.wantBuilds)
+		})
+	}
+}
+
+func TestFailedStaleRebuildIsAnUpdateErrorUntilItSucceeds(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{testCommonImage, testToolImage} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newFakeEngine(map[string]string{testCommonImage: "", testToolImage: "1.0.0"})
+			e.setLabel(name, "curb2.dockerfile", oldDockerfileHash)
+			e.buildErr = errors.New("build failed")
+			b, _ := newDemoBuilder(t, e)
+			b.autoUpdate = false
+			for range 2 {
+				_, err := planAndBuildImages(context.Background(), b)
+				if _, isUpdate := errors.AsType[UpdateError](err); !isUpdate || !errors.Is(err, e.buildErr) {
+					t.Fatalf("error %v, want an UpdateError of %v", err, e.buildErr)
+				}
+			}
+			if got := e.readLabel(testToolImage, "curb2.version"); got != "1.0.0" {
+				t.Errorf("version label %q, want the old image", got)
+			}
+		})
+	}
+}
+
+func TestStaleRebuildAfterWait(t *testing.T) {
+	t.Parallel()
+	toolBuild := []fakeBuild{{tag: testToolImage, version: "1.0.0"}}
+	tests := []struct {
+		name       string
+		staleImage string
+		finish     func(e *fakeEngine)
+		wantBuilds []fakeBuild
+	}{
+		{"other built the tool image", testToolImage, func(e *fakeEngine) { e.setImage(testToolImage, "1.0.0") }, nil},
+		{"other built a newer tool version", testToolImage, func(e *fakeEngine) { e.setImage(testToolImage, "2.0.0") }, nil},
+		{"other built nothing", testToolImage, func(*fakeEngine) {}, toolBuild},
+		{"other built both images", testCommonImage, func(e *fakeEngine) {
+			e.setImage(testCommonImage, "")
+			e.setImage(testToolImage, "1.0.0")
+		}, nil},
+		{"other built only the common image", testCommonImage, func(e *fakeEngine) { e.setImage(testCommonImage, "") }, toolBuild},
+		{"other updated the tool on an old common image", testToolImage, func(e *fakeEngine) {
+			e.setToolImageOnOldCommon("2.0.0")
+		}, []fakeBuild{{tag: testToolImage, version: "2.0.0"}}},
+		{"other removed the tool image", testToolImage, func(e *fakeEngine) { e.removeImage(testToolImage) }, toolBuild},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := newFakeEngine(map[string]string{testCommonImage: "", testToolImage: "1.0.0"})
+			e.setLabel(tt.staleImage, "curb2.dockerfile", oldDockerfileHash)
+			b, stderr := newDemoBuilder(t, e)
+			b.autoUpdate = false
+			waitForStaleBuild(t, e, b, stderr, tt.staleImage, tt.finish)
+			checkBuilds(t, e, tt.wantBuilds)
+		})
+	}
+}
+
+func TestStaleRebuildOnNewCommonImageKeepsToolUpdateOfOtherProcess(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		tool       Tool
+		autoUpdate bool
+	}{
+		{"auto update off", latest, false},
+		{"failed fetch", offline, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := newFakeEngine(map[string]string{testCommonImage: "", testToolImage: "1.0.0"})
+			e.setLabel(testCommonImage, "curb2.dockerfile", oldDockerfileHash)
+			b, stderr := newDemoBuilder(t, e)
+			b.tool = tt.tool
+			b.autoUpdate = tt.autoUpdate
+			waitForStaleBuild(t, e, b, stderr, testToolImage, func(e *fakeEngine) { e.setImage(testToolImage, "2.0.0") })
+			checkBuilds(t, e, []fakeBuild{{tag: testCommonImage}, {tag: testToolImage, version: "2.0.0"}})
+		})
+	}
+}
+
+func TestFirstAndForcedBuildsKeepPlannedVersionAfterWait(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		images  map[string]string
+		rebuild RebuildLevel
+	}{
+		{"first build", map[string]string{testCommonImage: ""}, NoRebuild},
+		{"forced build", map[string]string{testCommonImage: "", testToolImage: "1.0.0"}, RebuildTool},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := newFakeEngine(tt.images)
+			b, stderr := newDemoBuilder(t, e)
+			b.rebuildLevel = tt.rebuild
+			waitForStaleBuild(t, e, b, stderr, testToolImage, func(e *fakeEngine) { e.setToolImageOnOldCommon("1.0.0") })
+			checkBuilds(t, e, []fakeBuild{{tag: testToolImage, version: "2.0.0", noCache: tt.rebuild == RebuildTool}})
+		})
+	}
+}
+
+func TestMissingCommonImageBuiltByOtherToolAfterWait(t *testing.T) {
+	t.Parallel()
+	e := newFakeEngine(map[string]string{testToolImage: "1.0.0"})
+	b, stderr := newDemoBuilder(t, e)
+	b.autoUpdate = false
+	waitForStaleBuild(t, e, b, stderr, testCommonImage, func(e *fakeEngine) { e.setImage(testCommonImage, "") })
+	checkBuilds(t, e, []fakeBuild{{tag: testToolImage, version: "1.0.0"}})
+}
+
+// waitForStaleBuild runs b while another process holds the lock of the image lockedImage.
+// The other process calls finish before it releases the lock.
+func waitForStaleBuild(t *testing.T, e *fakeEngine, b *Builder, stderr *syncBuffer, lockedImage string, finish func(*fakeEngine)) {
+	t.Helper()
+	locked := lockable(b.toolImage)
+	if lockedImage == testCommonImage {
+		locked = b.commonImage
+	}
+	held, err := locked.TryLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := buildInBackground(context.Background(), b)
+	waitForOutput(t, stderr, "waiting for another process to build "+lockedImage+" ...\n")
+	finish(e)
+	held.Unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkBuilds(t *testing.T, e *fakeEngine, want []fakeBuild) {
+	t.Helper()
+	if builds, _ := e.buildsAndPrunes(); !slices.Equal(builds, want) {
+		t.Errorf("builds %+v, want %+v", builds, want)
 	}
 }
 

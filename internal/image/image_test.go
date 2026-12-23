@@ -3,6 +3,7 @@ package image
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/sekogan/curb/internal/podman"
@@ -38,12 +39,24 @@ func (f *fakeEngine) ReadImageLabel(_ context.Context, name, key string) (string
 	return labels[key], nil
 }
 
+func (f *fakeEngine) ReadImageID(_ context.Context, name string) (string, error) {
+	if f.err != nil {
+		return "", f.err
+	}
+	return "id of " + name, nil
+}
+
 func (f *fakeEngine) BuildImage(_ context.Context, b podman.BuildOptions) error {
 	f.builds = append(f.builds, b)
 	if f.err != nil {
 		return f.err
 	}
-	f.images[b.Tag] = map[string]string{}
+	labels := map[string]string{}
+	for _, label := range b.Labels {
+		key, value, _ := strings.Cut(label, "=")
+		labels[key] = value
+	}
+	f.images[b.Tag] = labels
 	return nil
 }
 
