@@ -115,6 +115,48 @@ func TestStoreFormat(t *testing.T) {
 	}
 }
 
+func TestBaseImageFormat(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	mustAdd(t, NewStore(dir), ForBaseImage("ghcr.io/my-org/dev:latest"))
+	want := "base-image: \"ghcr.io/my-org/dev:latest\"\n"
+	filePath := filepath.Join(dir, fmt.Sprintf("%x", sha256.Sum256([]byte(want))))
+	if data, err := os.ReadFile(filePath); err != nil || string(data) != want {
+		t.Errorf("approval file = %q, %v, want %q", data, err, want)
+	}
+}
+
+func TestApprovalCoversTheExactTextOfABaseImage(t *testing.T) {
+	t.Parallel()
+	names := []string{"a", "a:latest", "docker.io/a", "A", "a ", "a\n", `a\n`, "a\"\nmode: \"rw", "a\u202e", "a\xff", "a\ufffd"}
+	for _, approvedName := range names {
+		t.Run(fmt.Sprintf("%q", approvedName), func(t *testing.T) {
+			t.Parallel()
+			s := NewStore(t.TempDir())
+			mustAdd(t, s, ForBaseImage(approvedName))
+			for _, name := range names {
+				checkHas(t, s, ForBaseImage(name), name == approvedName)
+			}
+		})
+	}
+}
+
+func TestBaseImageAndMountApprovalsStayApart(t *testing.T) {
+	t.Parallel()
+	mountApproval := ForMount("/w", mount.Mount{HostPath: "/a", ContainerPath: "/b"})
+	for _, name := range []string{"/a", mountApproval.text, "x\"\n" + mountApproval.text} {
+		if a := ForBaseImage(name); a == mountApproval {
+			t.Errorf("ForBaseImage(%q) equals the approval of a mount", name)
+		}
+	}
+	text := ForBaseImage("x").text
+	for _, p := range []string{"x", text, "x\"\n" + text} {
+		if a := ForMount(p, mount.Mount{HostPath: p, ContainerPath: p}); a.text == text {
+			t.Errorf("ForMount with the path %q equals the approval of a base image", p)
+		}
+	}
+}
+
 func TestStoreCountsAnEmptyFile(t *testing.T) {
 	t.Parallel()
 	s := NewStore(t.TempDir())

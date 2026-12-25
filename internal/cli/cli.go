@@ -92,7 +92,7 @@ func parseCommandLine(args []string, workDir string, toolNames []string) (cliOpt
 // parseInitOptions parses the options of the init command in order.
 // A help option gives the help command.
 func parseInitOptions(args []string) (cliOptions, error) {
-	o := initOptions{baseImage: config.Default().BaseImage}
+	o := initOptions{baseImage: config.Default().BaseImage.Name}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
@@ -254,7 +254,7 @@ func parseRebuildLevel(name string) (imagebuilder.RebuildLevel, error) {
 
 // writeUsage writes the usage text with the tool names of registry to w.
 func writeUsage(w io.Writer, registry *tool.Registry) {
-	fmt.Fprintf(w, usageFormat, strings.Join(registry.Names(), ", "), config.FileName, config.Default().BaseImage, config.LocalFileName)
+	fmt.Fprintf(w, usageFormat, strings.Join(registry.Names(), ", "), config.FileName, config.Default().BaseImage.Name, config.LocalFileName)
 }
 
 const usageFormat = `Usage: curb TOOL [OPTIONS] [-- TOOL_ARGS...]
@@ -285,7 +285,7 @@ workspace file. It is ignored if there is no workspace file. Later files take
 precedence over earlier ones.
 The files are YAML with the keys base-image, auto-update and mounts.
 The mounts of all files add up. Options take precedence over all files.
-curb asks before it uses a new mount from a workspace file.
+curb asks before it uses a new base image or a new mount from a workspace file.
 
 curb follows a symlink in the path of the workspace or of a mount only if the
 link lies directly in your home, in a directory on the way to it or in
@@ -316,7 +316,8 @@ Options:
                              update is off. With --rebuild,
                              rebuild instead. Then exit without starting
                              the tool. Exit non-zero if the check or the
-                             update failed. Asks for no approval.
+                             update failed. Asks before it uses a new base
+                             image but not about new mounts.
                              Arguments after -- are ignored.
   --no-auto-update           Do not check for a new release of the tool
                              (default: check at each start). Images with a

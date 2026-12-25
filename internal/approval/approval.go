@@ -1,4 +1,4 @@
-// Package approval remembers which mounts the user allowed.
+// Package approval remembers which mounts and base images the user allowed.
 package approval
 
 import (
@@ -22,16 +22,27 @@ func ForMount(workspaceDir string, m mount.Mount) Approval {
 		workspaceDir, m.HostPath, m.ContainerPath, m.Mode())}
 }
 
+// ForBaseImage returns the approval of the base image name.
+// It covers the exact text of name in all workspaces.
+func ForBaseImage(name string) Approval {
+	return Approval{fmt.Sprintf("base-image: %q\n", name)}
+}
+
 // Store is a directory of approvals.
 //
 // Each approval is one file. The file name is the SHA-256 of the content in hex.
 // Only the presence of a file counts. To take an approval back, delete its file.
-// The content is text for the user, with quoted paths:
+// The content is text for the user, with quoted values.
+// An approval of a mount has this form:
 //
 //	workspace: "/home/me/app"
 //	source: "/home/me/datasets"
 //	destination: "/data"
 //	mode: rw
+//
+// An approval of a base image has this form:
+//
+//	base-image: "ghcr.io/my-org/dev:latest"
 type Store struct{ dir string }
 
 // NewStore returns the store in dir. It touches no file.

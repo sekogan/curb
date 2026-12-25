@@ -266,8 +266,8 @@ func TestInitWritesFile(t *testing.T) {
 			if err != nil {
 				t.Fatalf("the new file does not read: %v", err)
 			}
-			if c.BaseImage != tt.wantImage {
-				t.Errorf("read base image %q, want %q", c.BaseImage, tt.wantImage)
+			if c.BaseImage.Name != tt.wantImage {
+				t.Errorf("read base image %q, want %q", c.BaseImage.Name, tt.wantImage)
 			}
 			if found := config.FindWorkspaceConfig(workDir); found != configPath {
 				t.Errorf("FindWorkspaceConfig = %q, want %q", found, configPath)
@@ -472,7 +472,8 @@ func TestMergeOptions(t *testing.T) {
 	t.Parallel()
 	fileMount := mount.Mount{HostPath: "/f", ContainerPath: "/f"}
 	flagMount := mount.Mount{HostPath: "/m", ContainerPath: "/m"}
-	workspaceConfig := config.Config{BaseImage: "file:1", AutoUpdate: true, Mounts: []mount.Mount{fileMount}}
+	fileBaseImage := config.BaseImage{Name: "file:1", ConfigPath: "/w/curb.yaml"}
+	workspaceConfig := config.Config{BaseImage: fileBaseImage, AutoUpdate: true, Mounts: []mount.Mount{fileMount}}
 	tests := []struct {
 		name string
 		opts toolOptions
@@ -481,7 +482,7 @@ func TestMergeOptions(t *testing.T) {
 		{
 			"configuration without options",
 			toolOptions{givenWorkspaceDir: "/l", workspaceDir: "/w"},
-			options{givenWorkspaceDir: "/l", workspaceDir: "/w", baseImage: "file:1", autoUpdate: true, mounts: []mount.Mount{fileMount}},
+			options{givenWorkspaceDir: "/l", workspaceDir: "/w", baseImage: fileBaseImage, autoUpdate: true, mounts: []mount.Mount{fileMount}},
 		},
 		{
 			"options win and mounts add up",
@@ -490,7 +491,7 @@ func TestMergeOptions(t *testing.T) {
 				rebuildLevel: imagebuilder.RebuildCommon, noRun: true, noAutoUpdate: true, args: []string{"-x"},
 			},
 			options{
-				workspaceDir: "/w", baseImage: "flag:1", mounts: []mount.Mount{fileMount, flagMount},
+				workspaceDir: "/w", baseImage: config.BaseImage{Name: "flag:1", Trusted: true}, mounts: []mount.Mount{fileMount, flagMount},
 				rebuildLevel: imagebuilder.RebuildCommon, noRun: true, args: []string{"-x"},
 			},
 		},
@@ -544,8 +545,8 @@ func TestMergedOptionsPrecedence(t *testing.T) {
 				args = append(args, d.expandDirs(a))
 			}
 			o := mergeTestOptions(t, d.app(t), args...)
-			if o.baseImage != tt.wantBase {
-				t.Errorf("baseImage = %q, want %q", o.baseImage, tt.wantBase)
+			if o.baseImage.Name != tt.wantBase {
+				t.Errorf("baseImage = %q, want %q", o.baseImage.Name, tt.wantBase)
 			}
 			if o.autoUpdate != tt.wantUpdate {
 				t.Errorf("autoUpdate = %v, want %v", o.autoUpdate, tt.wantUpdate)
@@ -569,8 +570,8 @@ func TestMergedOptionsWorkspaceConfigFromFinalDirectory(t *testing.T) {
 	d := newTestDirs(t, "base-image: user:1\n", "base-image: start:1\n")
 	writeTestFile(t, filepath.Join(d.workspaceDir, "sub", ".config", "curb.yaml"), "base-image: sub:1\n")
 	o := mergeTestOptions(t, d.app(t), "-C", "sub")
-	if o.baseImage != "sub:1" {
-		t.Errorf("baseImage = %q, want sub:1", o.baseImage)
+	if o.baseImage.Name != "sub:1" {
+		t.Errorf("baseImage = %q, want sub:1", o.baseImage.Name)
 	}
 	if got, want := o.workspaceDir, filepath.Join(d.workspaceDir, "sub"); got != want {
 		t.Errorf("workspace = %q, want %q", got, want)
@@ -617,7 +618,7 @@ func TestMergedOptionsFromCommandLine(t *testing.T) {
 	want := options{
 		givenWorkspaceDir: d.workspaceDir,
 		workspaceDir:      d.workspaceDir,
-		baseImage:         "node:lts-slim",
+		baseImage:         config.Default().BaseImage,
 		autoUpdate:        true,
 		rebuildLevel:      imagebuilder.RebuildCommon,
 		noRun:             true,
@@ -720,9 +721,7 @@ func TestRunStopsAtFailedImageCheck(t *testing.T) {
 	a := d.app(t)
 	a.podmanCommand = filepath.Join(t.TempDir(), "podman")
 	script := "#!/bin/sh\necho 'cannot read the image store' >&2\nexit 125\n"
-	if err := os.WriteFile(a.podmanCommand, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeTestScript(t, a.podmanCommand, script)
 	if code := a.run([]string{"claude", "--no-run"}); code != 125 {
 		t.Errorf("run = %d, want 125", code)
 	}
@@ -759,9 +758,7 @@ func TestToolCommandWithCurrentImagesStopsForNoRun(t *testing.T) {
 		"'image inspect '*) echo 0123abcd ;;\n" +
 		"*) exit 1 ;;\n" +
 		"esac\n"
-	if err := os.WriteFile(a.podmanCommand, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeTestScript(t, a.podmanCommand, script)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		io.WriteString(w, "2.0.0")
 	}))

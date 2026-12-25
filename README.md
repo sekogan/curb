@@ -50,13 +50,13 @@ podman kill --signal CONT <container>
 - **Per-project configuration.** Commit a `curb.yaml` (written by `curb init`) or `.config/curb.yaml` to pin the base image for a project. If both exist, `curb.yaml` wins.
 - **Local configuration.** Put your own settings for a project into `curb.local.yaml` next to its configuration file. Do not commit it.
 - **Extra mounts.** Mount more host directories into the container. They are read-only by default. Use `-m/--mount` or the `mounts` list in `curb.yaml`. A mount goes to the host path of its source unless `SRC:DEST` names another path. A mount must not hide a system directory of the container or a path that curb mounts itself. It must not lie inside a path that curb mounts itself. Its source must not be a host system directory, contain one or lie inside one. The physical path of its source must not hold a colon. A read-write mount must not contain `~/.config` or your own `curb.yaml` there. It must not contain the approvals of curb. A directory inside `~/.config` is fine.
-- **Approval of mounts.** curb asks once before it uses a mount from a configuration file in the workspace.
+- **Approval of mounts and base images.** curb asks once before it uses a mount or a base image from a configuration file in the workspace.
 - **SELinux-aware.** Volume mounts are labelled correctly for SELinux hosts (Fedora, RHEL).
 
 > [!WARNING]
 > All tools run in **no-confirmation mode**: `--dangerously-skip-permissions` for Claude and `--yolo` for Copilot. So they run commands without asking. The container limits what they can reach. But it does **not** make this fully safe. A prompt injection attack can still make the tool send the contents of your working directory elsewhere.
 >
-> The tool can also change the configuration files in the workspace and in its `.config` directory. These are `curb.yaml` and `curb.local.yaml`. So curb asks you before it uses a new mount from them. Read each path before you type `y`. An approved mount gives the tool more of your host. `git status` may not show such a change, because `curb.local.yaml` is usually ignored.
+> The tool can also change the configuration files in the workspace and in its `.config` directory. These are `curb.yaml` and `curb.local.yaml`. So curb asks you before it uses a new mount or a new base image from them. Read each line before you type `y`. An approved mount gives the tool more of your host. A hostile base image can also affect your other workspaces. `git status` may not show such a change, because `curb.local.yaml` is usually ignored.
 >
 > It is risky to mount anything that belongs to the podman configuration or to podman images. Avoid it. Examples are `~/.config/containers`, `~/.local/share/containers` and the podman socket. A tool that can write them can change later podman starts. It can then reach the host. This also applies to a workspace in one of these places, or to one that holds their real files. curb does not check for this.
 
@@ -94,19 +94,33 @@ mounts:
 
 The `mounts` of the workspace file add to the `mounts` of the user file. The `mounts` of `curb.local.yaml` add to both. They never replace them. No file can remove a mount of an earlier file. curb refuses two mounts at one container path if their sources or modes differ. The `-m` and `--mount` options add to the final list.
 
-### Approval of mounts
+### Approval of mounts and base images
 
-The tool can write the workspace. So curb does not trust the mounts of `curb.yaml` and `curb.local.yaml` there. It asks for your approval before any image work. Mounts from `~/.config/curb.yaml` and `-m` need no approval. A workspace mount that repeats one of them needs none either.
+The tool can write the workspace. So curb does not trust the mounts and the base image of `curb.yaml` and `curb.local.yaml` there. It asks for your approval before any image work.
 
-curb lists the new mounts of each file. Then it asks one question for all of them. Type `y` or `yes` to approve them all. Any other answer stops curb. An approval covers one physical source path, container path and mode in one workspace. curb asks again when one of them changes. A changed `base-image` needs no approval.
+These need no approval:
 
-Without a terminal curb cannot ask. It then lists the mounts and fails. Start curb once in a terminal to approve them. `--no-run` starts no container, so it asks nothing.
+- mounts from `~/.config/curb.yaml` and `-m`
+- a workspace mount that repeats one of them
+- a base image from `~/.config/curb.yaml` or `-b`
+- the default base image
+- a workspace `base-image` that repeats the default or the value in `~/.config/curb.yaml`
 
-The approvals are small text files in `~/.local/state/curb2/approvals`. If `XDG_STATE_HOME` is set, they are in `$XDG_STATE_HOME/curb2/approvals`. To take an approval back, delete its file. To take all back, delete the directory. This finds the approvals for one path:
+curb lists the new base image and the new mounts of each file. Then it asks one question for all of them. Type `y` or `yes` to approve them all. Any other answer stops curb.
+
+An approval of a mount covers one physical source path, container path and mode in one workspace. curb asks again when one of them changes.
+
+An approval of a base image covers its exact text in all your workspaces. curb asks again when the text changes. It does not ask when the image behind the text changes. So do not approve an image that a tool can write, such as an archive in the workspace. With a relative path the approval also covers the file at that path in your other workspaces. curb asks only about the base image that it is about to use. With `-b` it does not ask about the one in the file.
+
+Without a terminal curb cannot ask. It then lists what is new and fails. Start curb once in a terminal to approve it. `--no-run` starts no container, so it does not ask about mounts. It builds images, so it asks about a new base image.
+
+The approvals are small text files in `~/.local/state/curb2/approvals`. If `XDG_STATE_HOME` is set, they are in `$XDG_STATE_HOME/curb2/approvals`. To take an approval back, delete its file. To take all back, delete the directory. This finds the approvals for one path or base image:
 
 ```sh
 grep -l datasets ~/.local/state/curb2/approvals/*
 ```
+
+Deleting an approval does not remove the images. After a bad base image, stop your containers and run `podman image prune --all`. It deletes all unused images, also your own.
 
 ### Symlinks
 
@@ -142,7 +156,7 @@ A failed check does not stop the rebuild for a changed Dockerfile. curb then pri
 
 `base` fails for a base image that exists only locally.
 
-`--no-run` builds the missing images. It rebuilds images with a changed Dockerfile. It also updates the tool layer unless the update is off. With `--rebuild` it rebuilds the image instead. Then it exits without starting the tool. The exit code is not zero if the check or the update failed. It asks for no approval. It ignores arguments after `--`. So a script can add it to any command line it already uses.
+`--no-run` builds the missing images. It rebuilds images with a changed Dockerfile. It also updates the tool layer unless the update is off. With `--rebuild` it rebuilds the image instead. Then it exits without starting the tool. The exit code is not zero if the check or the update failed. It asks before it uses a new base image from a workspace file. Without a terminal it then fails. It does not ask about mounts. It ignores arguments after `--`. So a script can add it to any command line it already uses.
 
 To avoid the wait at the first start of the day, run `--no-run` from cron:
 
@@ -151,6 +165,8 @@ To avoid the wait at the first start of the day, run `--no-run` from cron:
 ```
 
 One line per tool and base image is enough.
+
+cron has no terminal. So the job fails if the workspace sets a base image that you have not approved. Start curb once in a terminal to approve it. If your shell sets `XDG_STATE_HOME`, set it in the crontab too, with the full path.
 
 After a build curb removes its old images that have no tag. An image in use by a running container stays until a later build.
 

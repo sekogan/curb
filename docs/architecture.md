@@ -106,17 +106,19 @@ These would break the shape:
 
 Approvals need files of their own. Podman does not know them. A tool must not be able to write them. curb cannot derive them from anything else.
 
-### Approval of mounts
+### Approval of mounts and base images
 
-The tool can write the workspace. So it can add mounts to a workspace configuration file. curb therefore asks the user on the host before it uses a new mount from such a file. Mounts from the user configuration file and the command line come from the user and need no approval.
+The tool can write the workspace. So it can add mounts to a workspace configuration file or change the base image there. curb therefore asks the user on the host before it uses such a mount or base image. Values from the user configuration file and the command line come from the user and need no approval.
 
-An approval covers the physical paths and not the content of the file.
+An approval of a mount covers the physical paths and not the content of the file. It holds for one workspace.
+
+All workspaces share the image storage of podman. A hostile base image can replace or imitate images that other workspaces use. So the approval comes before any podman command that can load or build an image. This also applies to a run that only builds images. The harm is not limited to one workspace, so an approval of a base image holds for all of them.
 
 Rejected alternatives:
 
 - read-only mounts of the configuration files, because they break git in the container
 - a hash of the configuration file, because it misses a source that leads to another place
-- a flag to approve, because curb could then start with mounts that no user has read
+- a flag to approve, because curb could then use mounts and base images that no user has read
 
 ### Symlinks in mounted paths
 

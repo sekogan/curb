@@ -77,7 +77,7 @@ func mountSpecs(c Config, workspaceDir string) []string {
 
 func TestDefault(t *testing.T) {
 	t.Parallel()
-	want := Config{BaseImage: "node:lts-slim", AutoUpdate: true}
+	want := Config{BaseImage: BaseImage{Name: "node:lts-slim", Trusted: true}, AutoUpdate: true}
 	if got := Default(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Default() = %+v, want %+v", got, want)
 	}
@@ -97,8 +97,8 @@ func TestReadFile(t *testing.T) {
 	}{
 		{"empty file", "", nil, nil},
 		{"comments and blank lines", "# base-image: x\n\n   \n  # mounts: [/y]\n", nil, nil},
-		{"base image", "base-image: fedora:41\n", func(c *Config) { c.BaseImage = "fedora:41" }, nil},
-		{"quoted base image", "base-image: \"ubuntu:24.04\"", func(c *Config) { c.BaseImage = "ubuntu:24.04" }, nil},
+		{"base image", "base-image: fedora:41\n", func(c *Config) { c.BaseImage.Name = "fedora:41" }, nil},
+		{"quoted base image", "base-image: \"ubuntu:24.04\"", func(c *Config) { c.BaseImage.Name = "ubuntu:24.04" }, nil},
 		{"auto update false", "auto-update: false\n", func(c *Config) { c.AutoUpdate = false }, nil},
 		{"auto update true", "auto-update: true\n", nil, nil},
 		{"mounts add", "mounts:\n  - a\n  - b:/c:rw\n  - rel/dir\n", nil, []string{"a", "b:/c:rw", "rel/dir"}},
@@ -115,7 +115,7 @@ func TestReadFile(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			c := Config{BaseImage: "node:lts-slim", AutoUpdate: true, Mounts: []mount.Mount{old}}
+			c := Config{BaseImage: BaseImage{Name: "node:lts-slim"}, AutoUpdate: true, Mounts: []mount.Mount{old}}
 			want := c
 			if tt.want != nil {
 				tt.want(&want)
@@ -123,7 +123,7 @@ func TestReadFile(t *testing.T) {
 			if _, err := d.readText(t, &c, tt.text); err != nil {
 				t.Fatalf("readFile: %v", err)
 			}
-			if c.BaseImage != want.BaseImage || c.AutoUpdate != want.AutoUpdate {
+			if c.BaseImage.Name != want.BaseImage.Name || c.AutoUpdate != want.AutoUpdate {
 				t.Errorf("got %+v, want %+v", c, want)
 			}
 			if wantSpecs := append([]string{"/old"}, tt.wantSpecs...); !slices.Equal(mountSpecs(c, d.workspaceDir), wantSpecs) {
@@ -291,7 +291,7 @@ func TestRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.BaseImage != "fedora:41" || c.AutoUpdate {
+	if c.BaseImage.Name != "fedora:41" || c.AutoUpdate {
 		t.Errorf("got %+v, want fedora:41 without auto update", c)
 	}
 	if got, want := mountSpecs(c, d.workspaceDir), []string{"u1", "u2", "w1"}; !slices.Equal(got, want) {
@@ -325,16 +325,61 @@ func TestReadTrustsOnlyTheUserFile(t *testing.T) {
 	}
 }
 
+func TestReadBaseImageOrigin(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name, userFile, sharedFile, localFile string
+		wantName, wantFile                    string
+		wantTrusted                           bool
+	}{
+		{"default", "", "", "", "node:lts-slim", "", true},
+		{"user file", "base-image: user:1", "", "", "user:1", "user", true},
+		{"shared file", "", "base-image: a:1", "", "a:1", "shared", false},
+		{"local file", "", "mounts: []", "base-image: a:1", "a:1", "local", false},
+		{"local file over shared file", "", "base-image: a:1", "base-image: b:1", "b:1", "local", false},
+		{"local file without a base image", "", "base-image: a:1", "auto-update: false\nbase-image:", "a:1", "shared", false},
+		{"both workspace files with one name", "", "base-image: a:1", "base-image: a:1", "a:1", "local", false},
+		{"shared file over user file", "base-image: user:1", "base-image: a:1", "", "a:1", "shared", false},
+		{"shared file repeats the default", "", "base-image: node:lts-slim", "", "node:lts-slim", "shared", true},
+		{"shared file repeats the user file", "base-image: user:1", "base-image: user:1", "", "user:1", "shared", true},
+		{"local file repeats the user file", "base-image: user:1", "base-image: a:1", "base-image: user:1", "user:1", "local", true},
+		{"shared file goes back to the default", "base-image: user:1", "base-image: node:lts-slim", "", "node:lts-slim", "shared", true},
+		{"almost the default", "", "base-image: 'node:lts-slim '", "", "node:lts-slim ", "shared", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			d := newTestDirs(t)
+			paths := map[string]string{
+				"user":   filepath.Join(d.hostHomeDir, ".config", FileName),
+				"shared": filepath.Join(d.workspaceDir, FileName),
+				"local":  filepath.Join(d.workspaceDir, LocalFileName),
+			}
+			writeFile(t, paths["user"], tt.userFile)
+			writeFile(t, paths["shared"], tt.sharedFile)
+			writeFile(t, paths["local"], tt.localFile)
+			c, err := Read(d.hostHomeDir, d.workspaceDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := (BaseImage{Name: tt.wantName, ConfigPath: paths[tt.wantFile], Trusted: tt.wantTrusted}); c.BaseImage != want {
+				t.Errorf("base image = %+v, want %+v", c.BaseImage, want)
+			}
+		})
+	}
+}
+
 func TestReadWorkspaceConfigWins(t *testing.T) {
 	t.Parallel()
 	d := newTestDirs(t)
 	writeFile(t, filepath.Join(d.hostHomeDir, ".config", FileName), "base-image: user:1\n")
-	writeFile(t, filepath.Join(d.workspaceDir, ".config", FileName), "base-image: workspace:1\nauto-update: false\n")
+	workspaceConfigPath := filepath.Join(d.workspaceDir, ".config", FileName)
+	writeFile(t, workspaceConfigPath, "base-image: workspace:1\nauto-update: false\n")
 	c, err := Read(d.hostHomeDir, d.workspaceDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (Config{BaseImage: "workspace:1"}); !reflect.DeepEqual(c, want) {
+	if want := (Config{BaseImage: BaseImage{Name: "workspace:1", ConfigPath: workspaceConfigPath}}); !reflect.DeepEqual(c, want) {
 		t.Errorf("got %+v, want %+v", c, want)
 	}
 }
@@ -396,7 +441,7 @@ func TestReadLocalConfig(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if c.BaseImage != tt.wantBaseImage || c.AutoUpdate != tt.wantAutoUpdate {
+			if c.BaseImage.Name != tt.wantBaseImage || c.AutoUpdate != tt.wantAutoUpdate {
 				t.Errorf("got %+v, want base image %q and auto update %v", c, tt.wantBaseImage, tt.wantAutoUpdate)
 			}
 			if got := mountSpecs(c, d.workspaceDir); !slices.Equal(got, tt.wantSpecs) {
@@ -482,12 +527,12 @@ func TestFindWorkspaceConfig(t *testing.T) {
 func TestTemplateReadsDefaults(t *testing.T) {
 	t.Parallel()
 	c := Default()
-	c.BaseImage = "other"
+	c.BaseImage.Name = "other"
 	if _, err := newTestDirs(t).readText(t, &c, string(template("node:lts-slim"))); err != nil {
 		t.Fatalf("readFile: %v", err)
 	}
-	if !reflect.DeepEqual(c, Default()) {
-		t.Fatalf("got %+v, want %+v", c, Default())
+	if c.BaseImage.Name != Default().BaseImage.Name || !c.AutoUpdate || c.Mounts != nil {
+		t.Fatalf("got %+v, want the values of %+v", c, Default())
 	}
 }
 
@@ -500,8 +545,8 @@ func TestTemplateBaseImage(t *testing.T) {
 			if _, err := newTestDirs(t).readText(t, &c, string(template(image))); err != nil {
 				t.Fatalf("readFile: %v", err)
 			}
-			if c.BaseImage != image {
-				t.Fatalf("BaseImage = %q, want %q", c.BaseImage, image)
+			if c.BaseImage.Name != image {
+				t.Fatalf("BaseImage = %q, want %q", c.BaseImage.Name, image)
 			}
 		})
 	}
@@ -522,7 +567,7 @@ func TestTemplateExamplesRead(t *testing.T) {
 	if _, err := d.readText(t, &c, text); err != nil {
 		t.Fatalf("readFile: %v", err)
 	}
-	if c.BaseImage != "node:lts-slim" || !c.AutoUpdate {
+	if c.BaseImage.Name != "node:lts-slim" || !c.AutoUpdate {
 		t.Errorf("got %+v, want the defaults", c)
 	}
 	want := []string{filepath.Join(d.hostHomeDir, "datasets"), "shared:/mnt/shared:rw"}

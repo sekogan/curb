@@ -115,7 +115,7 @@ func TestApprovalHoldsForTheNextStarts(t *testing.T) {
 	r.checkGotToBuild(t)
 	startApp(t, d.app(t)).checkGotToBuild(t)
 
-	writeTestFile(t, configPath, "base-image: other:1\nmounts: [data]\n")
+	writeTestFile(t, configPath, "auto-update: false\nmounts: [data]\n")
 	r = d.answer(t, "")
 	r.checkAsked(t, false)
 	r.checkGotToBuild(t)
@@ -274,7 +274,7 @@ func TestApprovalWithoutTerminal(t *testing.T) {
 	d.checkApprovalCount(t, 0)
 }
 
-func TestNoRunAsksNothing(t *testing.T) {
+func TestNoRunAsksNothingAboutMounts(t *testing.T) {
 	t.Parallel()
 	d := newTestDirs(t, "", "mounts: [data]\n")
 	makeDirs(t, d.workspaceDir, "data")
