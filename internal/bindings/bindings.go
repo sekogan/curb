@@ -49,9 +49,7 @@ type Config struct {
 type Bindings struct{ cfg Config }
 
 // optionalHostFiles are the optional host files that a run passes to the container.
-// gitHomePaths are the git home paths that exist.
 type optionalHostFiles struct {
-	gitHomePaths       []string
 	hasEtcGitconfig    bool
 	sshAgentSocketPath string
 }
@@ -71,30 +69,40 @@ func (b *Bindings) ProtectedPaths() []string {
 	return paths
 }
 
-// RunOptions returns the podman run of image with the tool arguments
-// toolArgs.
-func (b *Bindings) RunOptions(image string, toolArgs []string) podman.RunOptions {
-	return b.runOptions(image, toolArgs, findOptionalHostFiles(b.cfg.HostHomeDir, etcGitconfigPath, b.cfg.Getenv("SSH_AUTH_SOCK")))
-}
-
-// findOptionalHostFiles reports which optional host files exist under hostHomeDir and at etcGitconfigPath.
-// sshAgentSocketPath counts only when it names a socket.
-func findOptionalHostFiles(hostHomeDir, etcGitconfigPath, sshAgentSocketPath string) optionalHostFiles {
-	f := optionalHostFiles{hasEtcGitconfig: isRegularFile(etcGitconfigPath)}
+// HomeMounts returns the mounts of paths in the host home.
+// They are the paths that the tool needs, read-write, and then the git paths that exist now, read-only.
+func (b *Bindings) HomeMounts() []mount.Mount {
+	var mounts []mount.Mount
+	for _, p := range b.cfg.RequiredHomePaths {
+		mounts = append(mounts, b.homeMount(p, true))
+	}
 	for _, g := range gitHomePaths {
-		if g.exists(filepath.Join(hostHomeDir, filepath.FromSlash(g.path))) {
-			f.gitHomePaths = append(f.gitHomePaths, g.path)
+		if m := b.homeMount(g.path, false); g.exists(m.HostPath) {
+			mounts = append(mounts, m)
 		}
 	}
+	return mounts
+}
+
+// RunOptions returns the podman run of image with the tool arguments
+// toolArgs. homeMounts are the mounts of HomeMounts.
+func (b *Bindings) RunOptions(image string, homeMounts []mount.Mount, toolArgs []string) podman.RunOptions {
+	return b.runOptions(image, homeMounts, toolArgs, findOptionalHostFiles(etcGitconfigPath, b.cfg.Getenv("SSH_AUTH_SOCK")))
+}
+
+// findOptionalHostFiles reports which optional host files exist.
+// sshAgentSocketPath counts only when it names a socket.
+func findOptionalHostFiles(etcGitconfigPath, sshAgentSocketPath string) optionalHostFiles {
+	f := optionalHostFiles{hasEtcGitconfig: isRegularFile(etcGitconfigPath)}
 	if isSocket(sshAgentSocketPath) {
 		f.sshAgentSocketPath = sshAgentSocketPath
 	}
 	return f
 }
 
-// runOptions returns the podman run of image with the tool arguments toolArgs.
+// runOptions returns the podman run of image with homeMounts and the tool arguments toolArgs.
 // files are the optional host files that exist.
-func (b *Bindings) runOptions(image string, toolArgs []string, files optionalHostFiles) podman.RunOptions {
+func (b *Bindings) runOptions(image string, homeMounts []mount.Mount, toolArgs []string, files optionalHostFiles) podman.RunOptions {
 	r := podman.RunOptions{
 		Image:   image,
 		WorkDir: b.cfg.WorkspaceDir,
@@ -102,12 +110,7 @@ func (b *Bindings) runOptions(image string, toolArgs []string, files optionalHos
 	}
 	r.Mounts = append(r.Mounts, mount.Mount{HostPath: b.cfg.WorkspaceDir, ContainerPath: b.cfg.WorkspaceDir, RW: true, Relabel: true})
 	r.Mounts = append(r.Mounts, b.cfg.Mounts...)
-	for _, p := range b.cfg.RequiredHomePaths {
-		r.Mounts = append(r.Mounts, b.homeMount(p, true))
-	}
-	for _, p := range files.gitHomePaths {
-		r.Mounts = append(r.Mounts, b.homeMount(p, false))
-	}
+	r.Mounts = append(r.Mounts, homeMounts...)
 	if files.hasEtcGitconfig {
 		r.Mounts = append(r.Mounts, mount.Mount{HostPath: etcGitconfigPath, ContainerPath: etcGitconfigPath})
 	}

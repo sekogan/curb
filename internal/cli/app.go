@@ -224,6 +224,11 @@ func (a *app) runToolCommand(opts toolOptions) error {
 	if err := mount.CheckMounts(o.mounts, o.workspaceDir, protectedPaths); err != nil {
 		return err
 	}
+	homeMounts := b.HomeMounts()
+	protectedHostPaths := config.ProtectedUserPaths(hostHomeDir)
+	if err := mount.CheckExposure(slices.Concat(o.mounts, homeMounts), o.workspaceDir, protectedHostPaths); err != nil {
+		return err
+	}
 	podmanPath, err := exec.LookPath(a.podmanCommand)
 	if err != nil {
 		return errors.New("cannot find podman on PATH")
@@ -256,14 +261,18 @@ func (a *app) runToolCommand(opts toolOptions) error {
 	if err := t.CreateRequiredPaths(hostHomeDir); err != nil {
 		return err
 	}
-	return podman.CLI{BinPath: podmanPath}.ExecRun(b.RunOptions(builder.ToolImageName(), o.args))
+	return podman.CLI{BinPath: podmanPath}.ExecRun(b.RunOptions(builder.ToolImageName(), homeMounts, o.args))
 }
 
-// hostHomeDir returns the home directory that $HOME names. getenv reads the environment.
+// hostHomeDir returns the home directory that $HOME names. It must be an absolute path.
+// getenv reads the environment.
 func hostHomeDir(getenv func(string) string) (string, error) {
 	hostHomeDir := getenv("HOME")
 	if hostHomeDir == "" {
 		return "", errors.New("cannot find the home directory: $HOME is not set")
+	}
+	if !filepath.IsAbs(hostHomeDir) {
+		return "", fmt.Errorf("cannot use the home directory %q: $HOME must be an absolute path", hostHomeDir)
 	}
 	return hostHomeDir, nil
 }

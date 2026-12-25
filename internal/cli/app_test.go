@@ -437,6 +437,10 @@ func TestHostHomeDir(t *testing.T) {
 	if hostHomeDir, err := hostHomeDir(envOf(map[string]string{"HOME": "/h"})); hostHomeDir != "/h" || err != nil {
 		t.Errorf("hostHomeDir = %q, %v, want /h", hostHomeDir, err)
 	}
+	want := `cannot use the home directory "rel": $HOME must be an absolute path`
+	if hostHomeDir, err := hostHomeDir(envOf(map[string]string{"HOME": "rel"})); err == nil || err.Error() != want {
+		t.Errorf("hostHomeDir with a relative HOME = %q, %v, want %q", hostHomeDir, err, want)
+	}
 }
 
 func TestCurrentUserName(t *testing.T) {

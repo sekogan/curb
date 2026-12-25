@@ -59,6 +59,7 @@ All tests run in parallel. Go does not allow a parallel test to change the envir
 - Labels also record which Dockerfile an image comes from and which common image a tool image sits on. An image is stale when either has changed.
 - A tool Dockerfile is a contract between `image` and its tool package.
 - Tool data lives in the host home. So it survives between runs.
+- The user configuration file belongs to the user. No container can change it. A tool could otherwise give itself more access at the next start.
 
 ## Image builds
 

@@ -4,7 +4,14 @@ Sandbox runner for AI coding agents. Curb your AI's enthusiasm.
 
 curb runs each tool in an isolated [Podman](https://podman.io/) container. The container mounts your current project as the workspace. curb builds the container image at the first start and reuses it later. It rebuilds the tool layer when the tool has a new release. It rebuilds the images when a new curb changes their Dockerfiles. Configuration and credentials are mounted from the host. So they persist across starts.
 
-The project directory is mounted at the same path as on the host, with symlinks resolved. So Claude Code keeps sessions, memory and prompt history per project. Container and host sessions of one project share them. curb refuses a directory that would hide paths the container needs. Examples are `/` and your home directory. It also refuses a host system directory such as `/usr` and anything under it.
+The project directory is mounted at the same path as on the host, with symlinks resolved. So Claude Code keeps sessions, memory and prompt history per project. Container and host sessions of one project share them. curb refuses some directories as the workspace:
+
+- a directory that would hide paths the container needs, such as `/`
+- your home directory and each directory that contains it
+- `~/.config`, because the tool could then change your own curb configuration
+- a host system directory such as `/usr` and anything under it
+
+`~/.config` or your own `curb.yaml` there may be a symlink. curb then also refuses the directories on the way to its target. So curb cannot run in a dotfiles repository that holds your `curb.yaml`. To run it there, replace the symlink with a file.
 
 This curb is the Go rewrite of the bash curb from the `main` branch. It installs to the same path and replaces the bash curb. To go back, install the bash curb from `main` again. The two curbs use different images, labels and locks. So neither takes the images of the other.
 
@@ -40,7 +47,7 @@ podman kill --signal CONT <container>
 - **Custom base images.** Build any tool on top of a Debian/Ubuntu or RHEL/Fedora/UBI image. Then the container has the exact toolchain your project needs.
 - **Per-project configuration.** Commit a `curb.yaml` (written by `curb init`) or `.config/curb.yaml` to pin the base image for a project. If both exist, `curb.yaml` wins.
 - **Local configuration.** Put your own settings for a project into `curb.local.yaml` next to its configuration file. Do not commit it.
-- **Extra mounts.** Mount more host directories into the container. They are read-only by default. Use `-m/--mount` or the `mounts` list in `curb.yaml`. A mount goes to the host path of its source unless `SRC:DEST` names another path. A mount must not hide a system directory of the container or a path that curb mounts itself. It must not lie inside a path that curb mounts itself. Its source must not be a host system directory, contain one or lie inside one.
+- **Extra mounts.** Mount more host directories into the container. They are read-only by default. Use `-m/--mount` or the `mounts` list in `curb.yaml`. A mount goes to the host path of its source unless `SRC:DEST` names another path. A mount must not hide a system directory of the container or a path that curb mounts itself. It must not lie inside a path that curb mounts itself. Its source must not be a host system directory, contain one or lie inside one. A read-write mount must not contain `~/.config` or your own `curb.yaml` there. A directory inside `~/.config` is fine.
 - **SELinux-aware.** Volume mounts are labelled correctly for SELinux hosts (Fedora, RHEL).
 
 > [!WARNING]

@@ -209,6 +209,13 @@ func FindWorkspaceConfig(workspaceDir string) string {
 	return ""
 }
 
+// ProtectedUserPaths returns the host paths that the container must not change.
+// They are ~/.config and the user file.
+func ProtectedUserPaths(hostHomeDir string) []string {
+	configPath := userConfigPath(hostHomeDir)
+	return []string{filepath.Dir(configPath), configPath}
+}
+
 // userConfigPath returns the path of the user configuration file under hostHomeDir.
 func userConfigPath(hostHomeDir string) string {
 	return filepath.Join(hostHomeDir, ".config", FileName)

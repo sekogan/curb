@@ -21,7 +21,7 @@ func TestRunOptionsPlain(t *testing.T) {
 		RequiredHomePaths: []string{".tool.json", ".tool"},
 		Getenv:            envOf(nil),
 	})
-	got := b.runOptions("img", nil, optionalHostFiles{})
+	got := b.runOptions("img", b.HomeMounts(), nil, optionalHostFiles{})
 	want := podman.RunOptions{
 		Image:   "img",
 		WorkDir: "/work",
@@ -50,8 +50,9 @@ func TestRunOptionsFull(t *testing.T) {
 		RequiredHomePaths: []string{".tool"},
 		Getenv:            envOf(map[string]string{"SSH_AUTH_SOCK": "/ignored", "EDITOR": "vim", "HOME": "/x"}),
 	})
-	files := optionalHostFiles{gitHomePaths: []string{".gitconfig", ".config/git"}, hasEtcGitconfig: true, sshAgentSocketPath: "/tmp/agent.sock"}
-	got := b.runOptions("img", []string{"-p", "hi"}, files)
+	homeMounts := []mount.Mount{{HostPath: "/h/.tool", ContainerPath: "/home/dev/.tool", RW: true, Relabel: true}}
+	files := optionalHostFiles{hasEtcGitconfig: true, sshAgentSocketPath: "/tmp/agent.sock"}
+	got := b.runOptions("img", homeMounts, []string{"-p", "hi"}, files)
 	want := podman.RunOptions{
 		Image:   "img",
 		WorkDir: "/work",
@@ -60,8 +61,6 @@ func TestRunOptionsFull(t *testing.T) {
 			{HostPath: "/work/data", ContainerPath: "/work/data", Relabel: true},
 			{HostPath: "/work/extra", ContainerPath: "/mnt/extra", RW: true, Relabel: true},
 			{HostPath: "/h/.tool", ContainerPath: "/home/dev/.tool", RW: true, Relabel: true},
-			{HostPath: "/h/.gitconfig", ContainerPath: "/home/dev/.gitconfig", Relabel: true},
-			{HostPath: "/h/.config/git", ContainerPath: "/home/dev/.config/git", Relabel: true},
 			{HostPath: "/etc/gitconfig", ContainerPath: "/etc/gitconfig"},
 			{HostPath: "/tmp/agent.sock", ContainerPath: "/run/ssh-agent.sock", RW: true},
 		},
@@ -76,7 +75,7 @@ func TestRunOptionsFull(t *testing.T) {
 
 func TestRunOptionsSkipsEmptyEditor(t *testing.T) {
 	t.Parallel()
-	got := New(Config{WorkspaceDir: "/work", Getenv: envOf(map[string]string{"EDITOR": ""})}).runOptions("img", nil, optionalHostFiles{})
+	got := New(Config{WorkspaceDir: "/work", Getenv: envOf(map[string]string{"EDITOR": ""})}).runOptions("img", nil, nil, optionalHostFiles{})
 	for _, env := range got.Env {
 		if strings.HasPrefix(env, "EDITOR") {
 			t.Errorf("Env has %q, want no EDITOR", env)
@@ -86,12 +85,10 @@ func TestRunOptionsSkipsEmptyEditor(t *testing.T) {
 
 func TestRunOptionsFindsHostFiles(t *testing.T) {
 	t.Parallel()
-	hostHomeDir := t.TempDir()
-	writeFile(t, filepath.Join(hostHomeDir, ".gitconfig"))
 	sshAgentSocketPath := createListeningSocket(t)
-	b := New(Config{ContainerHomeDir: "/home/dev", HostHomeDir: hostHomeDir, WorkspaceDir: "/work", Getenv: envOf(map[string]string{"SSH_AUTH_SOCK": sshAgentSocketPath})})
-	got := b.RunOptions("img", []string{"-p"})
-	want := b.runOptions("img", []string{"-p"}, findOptionalHostFiles(hostHomeDir, etcGitconfigPath, sshAgentSocketPath))
+	b := New(Config{WorkspaceDir: "/work", Getenv: envOf(map[string]string{"SSH_AUTH_SOCK": sshAgentSocketPath})})
+	got := b.RunOptions("img", nil, []string{"-p"})
+	want := b.runOptions("img", nil, []string{"-p"}, findOptionalHostFiles(etcGitconfigPath, sshAgentSocketPath))
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("RunOptions =\n%+v\nwant\n%+v", got, want)
 	}
@@ -106,17 +103,49 @@ func TestProtectedPaths(t *testing.T) {
 	}
 }
 
+func TestHomeMounts(t *testing.T) {
+	t.Parallel()
+	withGitDir, withWrongKinds := t.TempDir(), t.TempDir()
+	writeFile(t, filepath.Join(withGitDir, ".gitconfig"))
+	makeDir(t, filepath.Join(withGitDir, ".config", "git"))
+	makeDir(t, filepath.Join(withWrongKinds, ".gitconfig"))
+	writeFile(t, filepath.Join(withWrongKinds, ".config", "git"))
+	tests := []struct {
+		name, hostHomeDir string
+		wantGit           bool
+	}{
+		{"git files", withGitDir, true},
+		{"wrong kinds", withWrongKinds, false},
+		{"no files", t.TempDir(), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := New(Config{ContainerHomeDir: "/home/dev", HostHomeDir: tt.hostHomeDir, RequiredHomePaths: []string{".tool.json", ".tool"}}).HomeMounts()
+			want := []mount.Mount{
+				{HostPath: tt.hostHomeDir + "/.tool.json", ContainerPath: "/home/dev/.tool.json", RW: true, Relabel: true},
+				{HostPath: tt.hostHomeDir + "/.tool", ContainerPath: "/home/dev/.tool", RW: true, Relabel: true},
+			}
+			if tt.wantGit {
+				want = append(want,
+					mount.Mount{HostPath: tt.hostHomeDir + "/.gitconfig", ContainerPath: "/home/dev/.gitconfig", Relabel: true},
+					mount.Mount{HostPath: tt.hostHomeDir + "/.config/git", ContainerPath: "/home/dev/.config/git", Relabel: true})
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("HomeMounts = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
 func TestFindOptionalHostFiles(t *testing.T) {
 	t.Parallel()
-	hostHomeDir := t.TempDir()
-	writeFile(t, filepath.Join(hostHomeDir, ".gitconfig"))
-	makeDir(t, filepath.Join(hostHomeDir, ".config", "git"))
 	etcGitconfigPath := filepath.Join(t.TempDir(), "gitconfig")
 	writeFile(t, etcGitconfigPath)
 	sshAgentSocketPath := createListeningSocket(t)
 
-	got := findOptionalHostFiles(hostHomeDir, etcGitconfigPath, sshAgentSocketPath)
-	want := optionalHostFiles{gitHomePaths: []string{".gitconfig", ".config/git"}, hasEtcGitconfig: true, sshAgentSocketPath: sshAgentSocketPath}
+	got := findOptionalHostFiles(etcGitconfigPath, sshAgentSocketPath)
+	want := optionalHostFiles{hasEtcGitconfig: true, sshAgentSocketPath: sshAgentSocketPath}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("findOptionalHostFiles = %+v, want %+v", got, want)
 	}
@@ -124,24 +153,21 @@ func TestFindOptionalHostFiles(t *testing.T) {
 
 func TestFindOptionalHostFilesSkipsWrongKinds(t *testing.T) {
 	t.Parallel()
-	hostHomeDir := t.TempDir()
-	makeDir(t, filepath.Join(hostHomeDir, ".gitconfig"))
-	writeFile(t, filepath.Join(hostHomeDir, ".config", "git"))
 	etcGitconfigPath := t.TempDir()
-	notSocketPath := filepath.Join(hostHomeDir, "agent")
+	notSocketPath := filepath.Join(etcGitconfigPath, "agent")
 	writeFile(t, notSocketPath)
 
 	tests := []struct {
 		name, sshAgentSocketPath string
 	}{
 		{"regular file as agent", notSocketPath},
-		{"missing agent", filepath.Join(hostHomeDir, "missing")},
+		{"missing agent", filepath.Join(etcGitconfigPath, "missing")},
 		{"no agent", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := findOptionalHostFiles(hostHomeDir, etcGitconfigPath, tt.sshAgentSocketPath); !reflect.DeepEqual(got, optionalHostFiles{}) {
+			if got := findOptionalHostFiles(etcGitconfigPath, tt.sshAgentSocketPath); !reflect.DeepEqual(got, optionalHostFiles{}) {
 				t.Errorf("findOptionalHostFiles = %+v, want none", got)
 			}
 		})
