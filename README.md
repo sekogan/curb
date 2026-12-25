@@ -44,7 +44,9 @@ podman kill --signal CONT <container>
 - **SELinux-aware.** Volume mounts are labelled correctly for SELinux hosts (Fedora, RHEL).
 
 > [!WARNING]
-> All tools run in **no-confirmation mode**: `--dangerously-skip-permissions` for Claude and `--yolo` for Copilot. So they run commands without asking. The container limits the damage to the current directory. But it does **not** make this fully safe. A prompt injection attack can still make the tool send the contents of your working directory elsewhere.
+> All tools run in **no-confirmation mode**: `--dangerously-skip-permissions` for Claude and `--yolo` for Copilot. So they run commands without asking. The container limits what they can reach. But it does **not** make this fully safe. A prompt injection attack can still make the tool send the contents of your working directory elsewhere.
+>
+> The tool can also change the configuration files in the workspace and in its `.config` directory. These are `curb.yaml` and `curb.local.yaml`. Mounts that it adds there take effect at the next start. The tool then reaches more of your host. It can also replace a mount source in the workspace with a symlink to another host path. Check the configuration files and the mount sources before you start curb again. `git status` may not show such a change, because `curb.local.yaml` is usually ignored.
 
 ## Configuration
 
