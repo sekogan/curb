@@ -197,6 +197,7 @@ func (a *app) runInitCommand(opts initOptions) error {
 // The options override the configuration files.
 // It brings the images up to date and replaces curb with the container.
 // A bad mount fails before any image work.
+// A path that changed during the image work fails before the container starts.
 // Ctrl+C stops the image steps. It returns only on failure or for --no-run.
 func (a *app) runToolCommand(opts toolOptions) error {
 	t, _ := a.registry.Find(opts.name)
@@ -230,15 +231,12 @@ func (a *app) runToolCommand(opts toolOptions) error {
 	if err != nil {
 		return err
 	}
-	if err := checkLinks(o, linkDirs); err != nil {
-		return err
-	}
 	homeMounts, err := mount.ResolveHomeSources(b.HomeMounts(), linkDirs)
 	if err != nil {
 		return err
 	}
 	protectedHostPaths := config.ProtectedUserPaths(hostHomeDir)
-	if err := mount.CheckExposure(slices.Concat(o.mounts, homeMounts), o.workspaceDir, protectedHostPaths); err != nil {
+	if err := checkPaths(o, homeMounts, linkDirs, protectedHostPaths); err != nil {
 		return err
 	}
 	podmanPath, err := exec.LookPath(a.podmanCommand)
@@ -273,15 +271,26 @@ func (a *app) runToolCommand(opts toolOptions) error {
 	if err := t.CreateRequiredPaths(hostHomeDir); err != nil {
 		return err
 	}
+	if err := checkPaths(o, homeMounts, linkDirs, protectedHostPaths); err != nil {
+		return err
+	}
 	return podman.CLI{BinPath: podmanPath}.ExecRun(b.RunOptions(builder.ToolImageName(), homeMounts, o.args))
 }
 
-// checkLinks returns an error when the path of the workspace or of a user mount goes through a symlink outside linkDirs.
-func checkLinks(o options, linkDirs []string) error {
-	if err := mount.CheckWorkspace(o.givenWorkspaceDir, linkDirs); err != nil {
+// checkPaths returns an error when the path of the workspace or of a mount goes through a symlink outside linkDirs.
+// It also returns an error when the container could change one of protectedHostPaths.
+// It also returns an error when a path no longer leads to its physical path in o or homeMounts.
+func checkPaths(o options, homeMounts []mount.Mount, linkDirs, protectedHostPaths []string) error {
+	if err := mount.CheckWorkspace(o.givenWorkspaceDir, o.workspaceDir, linkDirs); err != nil {
 		return err
 	}
-	return mount.CheckSources(o.mounts, linkDirs)
+	if err := mount.CheckSources(o.mounts, linkDirs); err != nil {
+		return err
+	}
+	if err := mount.CheckHomeSources(homeMounts, linkDirs); err != nil {
+		return err
+	}
+	return mount.CheckExposure(slices.Concat(o.mounts, homeMounts), o.workspaceDir, protectedHostPaths)
 }
 
 // hostHomeDir returns the home directory that $HOME names. It must be an absolute path.

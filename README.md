@@ -98,7 +98,7 @@ A tool can replace a directory or a file in its workspace with a symlink. The ne
 - a directory on the way to your home, such as `/` with a link from `/home` to `/var/home`
 - `~/.config`
 
-curb refuses every other link in the path of the workspace or of a mount. This also covers the git files and the tool directories that curb mounts itself. The error names the link and its target. If the target is right, use the physical path instead. `--no-run` follows the same rule, because the later start would fail anyway.
+curb refuses every other link in the path of the workspace or of a mount. This also covers the git files and the tool directories that curb mounts itself. The error names the link and its target. If the target is right, use the physical path instead. curb checks all paths again just before the container starts. `--no-run` follows the same rule, because the later start would fail anyway.
 
 curb cannot see a link to the workspace if your shell shows the physical path. This happens after `cd -P`.
 

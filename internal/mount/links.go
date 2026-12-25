@@ -37,13 +37,13 @@ func withParents(dir string) []string {
 }
 
 // CheckWorkspace returns an error when the path givenDir goes through a symlink outside linkDirs.
-// It also returns an error when the physical path holds a colon.
-func CheckWorkspace(givenDir string, linkDirs []string) error {
-	_, err := resolvePath(givenDir, linkDirs)
+// It also returns an error when the physical path holds a colon or is no longer physicalDir.
+func CheckWorkspace(givenDir, physicalDir string, linkDirs []string) error {
+	resolvedDir, err := resolvePath(givenDir, linkDirs)
 	if err != nil {
 		return workspaceError(givenDir, err)
 	}
-	return nil
+	return checkUnchanged(givenDir, physicalDir, resolvedDir)
 }
 
 func workspaceError(givenDir string, err error) error {
@@ -56,13 +56,16 @@ func workspaceError(givenDir string, err error) error {
 
 // CheckSources checks the source paths of the user mounts in order.
 // It returns an error when one goes through a symlink outside linkDirs.
-// It also returns an error when the physical path holds a colon.
+// It also returns an error when the physical path holds a colon or is no longer the HostPath.
 // An error of a mount with a ConfigPath starts with the quoted ConfigPath.
 func CheckSources(mounts []Mount, linkDirs []string) error {
 	for _, m := range mounts {
-		_, err := resolvePath(m.SourcePath, linkDirs)
+		hostPath, err := resolvePath(m.SourcePath, linkDirs)
 		if err != nil {
 			return sourceError(m, err)
+		}
+		if err := checkUnchanged(m.SourcePath, m.HostPath, hostPath); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -98,6 +101,28 @@ func homeSourceError(m Mount, err error) error {
 		return fmt.Errorf("%w\nif the target is right, link %q directly to it", err, m.SourcePath)
 	}
 	return err
+}
+
+// CheckHomeSources checks mounts, a result of ResolveHomeSources, again.
+// It has the same errors. It also returns an error when a source no longer leads to its HostPath.
+func CheckHomeSources(mounts []Mount, linkDirs []string) error {
+	resolved, err := ResolveHomeSources(mounts, linkDirs)
+	if err != nil {
+		return err
+	}
+	for i, m := range mounts {
+		if err := checkUnchanged(m.SourcePath, m.HostPath, resolved[i].HostPath); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkUnchanged(path, physicalPath, newPhysicalPath string) error {
+	if newPhysicalPath == physicalPath {
+		return nil
+	}
+	return fmt.Errorf("%q changed during the start: start curb again", path)
 }
 
 // linkError means that a path goes through a symlink that a tool may have made.
