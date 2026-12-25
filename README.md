@@ -57,6 +57,8 @@ podman kill --signal CONT <container>
 > All tools run in **no-confirmation mode**: `--dangerously-skip-permissions` for Claude and `--yolo` for Copilot. So they run commands without asking. The container limits what they can reach. But it does **not** make this fully safe. A prompt injection attack can still make the tool send the contents of your working directory elsewhere.
 >
 > The tool can also change the configuration files in the workspace and in its `.config` directory. These are `curb.yaml` and `curb.local.yaml`. So curb asks you before it uses a new mount from them. Read each path before you type `y`. An approved mount gives the tool more of your host. `git status` may not show such a change, because `curb.local.yaml` is usually ignored.
+>
+> It is risky to mount anything that belongs to the podman configuration or to podman images. Avoid it. Examples are `~/.config/containers`, `~/.local/share/containers` and the podman socket. A tool that can write them can change later podman starts. It can then reach the host. This also applies to a workspace in one of these places, or to one that holds their real files. curb does not check for this.
 
 ## Configuration
 
