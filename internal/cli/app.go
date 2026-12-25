@@ -216,7 +216,7 @@ func (a *app) runToolCommand(opts toolOptions) error {
 		ContainerHomeDir:  containerHomeDir,
 		HostHomeDir:       hostHomeDir,
 		WorkspaceDir:      o.workspaceDir,
-		Mounts:            o.mounts,
+		Mounts:            mount.RemoveDuplicates(o.mounts),
 		RequiredHomePaths: t.RequiredPaths(),
 		Getenv:            a.getenv,
 	})

@@ -31,6 +31,7 @@ type Mount struct {
 
 // ParseSpec turns SRC[:DEST][:ro|rw] into a relabelled Mount. A relative SRC is
 // resolved against workspaceDir. Without DEST the ContainerPath is the HostPath.
+// Both paths of the Mount are clean: they have no trailing slash and no "..".
 func ParseSpec(spec, workspaceDir string) (Mount, error) {
 	fields := splitSpec(spec)
 	srcPath := fields[0]
@@ -41,7 +42,7 @@ func ParseSpec(spec, workspaceDir string) (Mount, error) {
 			if destPath != "" {
 				return Mount{}, fmt.Errorf("invalid mount spec '%s': more than one destination", spec)
 			}
-			destPath = field
+			destPath = filepath.Clean(field)
 		case field == "ro" || field == "rw":
 			if mode != "" {
 				return Mount{}, fmt.Errorf("invalid mount spec '%s': more than one mode", spec)
@@ -87,12 +88,17 @@ func physicalPath(srcPath, workspaceDir string) (string, error) {
 // The container path of a mount must neither hide nor lie inside protectedPaths.
 // It must not hide the system paths or the temp paths but may lie inside them.
 // The host path of a relabelled mount must not equal, hold or lie inside the system paths.
+// Two mounts must not share a container path unless they have the same host path and mode.
 // The same rules hold for workspaceDir as a relabelled mount at its own path.
 // Each error is one line. It names the container path too when it differs from the host path.
 // An error of a mount with a ConfigPath starts with "<ConfigPath>: ".
 func CheckMounts(mounts []Mount, workspaceDir string, protectedPaths []string) error {
-	for _, m := range mounts {
-		if err := checkMount(m, workspaceDir, protectedPaths); err != nil {
+	for i, m := range mounts {
+		err := checkMount(m, workspaceDir, protectedPaths)
+		if err == nil {
+			err = checkConflictsNone(m, mounts[:i])
+		}
+		if err != nil {
 			if m.ConfigPath != "" {
 				return fmt.Errorf("%s: %w", m.ConfigPath, err)
 			}
@@ -106,6 +112,23 @@ func CheckMounts(mounts []Mount, workspaceDir string, protectedPaths []string) e
 		return fmt.Errorf("cannot use '%s' as the workspace: %w", workspaceDir, err)
 	}
 	return nil
+}
+
+// RemoveDuplicates returns mounts without the mounts that repeat an earlier one.
+// Two mounts are equal when their host path, container path and mode are equal.
+// Their ConfigPath may differ. The order stays.
+func RemoveDuplicates(mounts []Mount) []Mount {
+	var unique []Mount
+	for _, m := range mounts {
+		if !slices.ContainsFunc(unique, m.equals) {
+			unique = append(unique, m)
+		}
+	}
+	return unique
+}
+
+func (m Mount) equals(other Mount) bool {
+	return m.HostPath == other.HostPath && m.ContainerPath == other.ContainerPath && m.RW == other.RW
 }
 
 // checkMount returns an error when m uses workspaceDir as DEST or its container path breaks the container rules.
@@ -128,6 +151,32 @@ func checkMount(m Mount, workspaceDir string, protectedPaths []string) error {
 	default:
 		return fmt.Errorf("cannot mount '%s' at '%s': %w", m.HostPath, m.ContainerPath, err)
 	}
+}
+
+// checkConflictsNone returns an error when one of earlierMounts has the container path of m but another host path or mode.
+func checkConflictsNone(m Mount, earlierMounts []Mount) error {
+	for _, earlier := range earlierMounts {
+		if filepath.Clean(earlier.ContainerPath) != filepath.Clean(m.ContainerPath) {
+			continue
+		}
+		if earlier.HostPath == m.HostPath && earlier.RW == m.RW {
+			continue
+		}
+		origin := "the command line"
+		if earlier.ConfigPath != "" {
+			origin = "'" + earlier.ConfigPath + "'"
+		}
+		return fmt.Errorf("cannot mount '%s' at '%s' as %s: %s already mounts '%s' there as %s",
+			m.HostPath, m.ContainerPath, m.mode(), origin, earlier.HostPath, earlier.mode())
+	}
+	return nil
+}
+
+func (m Mount) mode() string {
+	if m.RW {
+		return "rw"
+	}
+	return "ro"
 }
 
 // checkContainerPath returns an error when the container path breaks the container rules.

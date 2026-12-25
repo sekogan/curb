@@ -3,6 +3,7 @@ package mount
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -484,5 +485,102 @@ func TestCheckMountsNamesNoConfigPathForWorkspace(t *testing.T) {
 	want := "cannot use '/home' as the workspace: '/home' hides '/home/dev/.gitconfig'"
 	if err := CheckMounts(mounts, "/home", []string{"/home/dev/.gitconfig"}); err == nil || err.Error() != want {
 		t.Errorf("CheckMounts error = %v, want %q", err, want)
+	}
+}
+
+func TestCheckMountsConflicts(t *testing.T) {
+	t.Parallel()
+	const shared, local = "/work/curb.yaml", "/work/curb.local.yaml"
+	tests := []struct {
+		name   string
+		mounts []Mount
+		want   string
+	}{
+		{
+			"another mode",
+			[]Mount{
+				{HostPath: "/data", ContainerPath: "/data", ConfigPath: shared},
+				{HostPath: "/data", ContainerPath: "/data", RW: true, ConfigPath: local},
+			},
+			"/work/curb.local.yaml: cannot mount '/data' at '/data' as rw: '/work/curb.yaml' already mounts '/data' there as ro",
+		},
+		{
+			"another source",
+			[]Mount{
+				{HostPath: "/a", ContainerPath: "/x", ConfigPath: shared},
+				{HostPath: "/b", ContainerPath: "/x/", ConfigPath: local},
+			},
+			"/work/curb.local.yaml: cannot mount '/b' at '/x/' as ro: '/work/curb.yaml' already mounts '/a' there as ro",
+		},
+		{
+			"command line after a file",
+			[]Mount{
+				{HostPath: "/a", ContainerPath: "/x", ConfigPath: shared},
+				{HostPath: "/b", ContainerPath: "/x"},
+			},
+			"cannot mount '/b' at '/x' as ro: '/work/curb.yaml' already mounts '/a' there as ro",
+		},
+		{
+			"command line twice",
+			[]Mount{
+				{HostPath: "/a", ContainerPath: "/x"},
+				{HostPath: "/b", ContainerPath: "/x"},
+			},
+			"cannot mount '/b' at '/x' as ro: the command line already mounts '/a' there as ro",
+		},
+		{
+			"equal mounts",
+			[]Mount{
+				{HostPath: "/a", ContainerPath: "/x", ConfigPath: shared},
+				{HostPath: "/a", ContainerPath: "/x", ConfigPath: local},
+			},
+			"",
+		},
+		{
+			"one source at two paths",
+			[]Mount{
+				{HostPath: "/a", ContainerPath: "/x"},
+				{HostPath: "/a", ContainerPath: "/y", RW: true},
+			},
+			"",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := ""
+			if err := CheckMounts(tc.mounts, "/work", nil); err != nil {
+				got = err.Error()
+			}
+			if got != tc.want {
+				t.Errorf("CheckMounts error = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestParseSpecCleansContainerPath(t *testing.T) {
+	t.Parallel()
+	workspaceDir := physicalTempDir(t)
+	for _, dest := range []string{"/x", "/x/", "//x", "/y/../x"} {
+		m, err := ParseSpec(".:"+dest, workspaceDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.ContainerPath != "/x" {
+			t.Errorf("ContainerPath of DEST %q = %q, want /x", dest, m.ContainerPath)
+		}
+	}
+}
+
+func TestRemoveDuplicates(t *testing.T) {
+	t.Parallel()
+	a := Mount{HostPath: "/a", ContainerPath: "/x", ConfigPath: "/work/curb.yaml"}
+	repeatedA := Mount{HostPath: "/a", ContainerPath: "/x", ConfigPath: "/work/curb.local.yaml"}
+	b := Mount{HostPath: "/a", ContainerPath: "/y"}
+	c := Mount{HostPath: "/a", ContainerPath: "/z", RW: true}
+	got := RemoveDuplicates([]Mount{a, b, repeatedA, c, b})
+	if want := []Mount{a, b, c}; !slices.Equal(got, want) {
+		t.Errorf("RemoveDuplicates = %+v, want %+v", got, want)
 	}
 }
