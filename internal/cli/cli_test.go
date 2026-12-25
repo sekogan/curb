@@ -134,14 +134,14 @@ func TestParseToolOptionsValues(t *testing.T) {
 		{
 			"mounts in order", []string{"-m", "x", "--mount", "y:/y:rw"},
 			toolOptions{workspaceDir: startDir, mounts: []mount.Mount{
-				{HostPath: xDir, ContainerPath: xDir, Relabel: true, SourcePath: xDir},
-				{HostPath: yDir, ContainerPath: "/y", RW: true, Relabel: true, SourcePath: yDir},
+				{HostPath: xDir, ContainerPath: xDir, Relabel: true, SourcePath: xDir, TrustedOrigin: true},
+				{HostPath: yDir, ContainerPath: "/y", RW: true, Relabel: true, SourcePath: yDir, TrustedOrigin: true},
 			}},
 		},
 		{
 			"mounts against the final workspace", []string{"-m", "b", "-C", "a"},
 			toolOptions{workspaceDir: filepath.Join(startDir, "a"), mounts: []mount.Mount{
-				{HostPath: filepath.Join(startDir, "a", "b"), ContainerPath: filepath.Join(startDir, "a", "b"), Relabel: true, SourcePath: filepath.Join(startDir, "a", "b")},
+				{HostPath: filepath.Join(startDir, "a", "b"), ContainerPath: filepath.Join(startDir, "a", "b"), Relabel: true, SourcePath: filepath.Join(startDir, "a", "b"), TrustedOrigin: true},
 			}},
 		},
 		{"rebuild alone", []string{"--rebuild"}, toolOptions{workspaceDir: startDir, rebuildLevel: imagebuilder.RebuildTool}},
@@ -241,6 +241,8 @@ func TestUsageListsRegisteredTools(t *testing.T) {
 		"Then curb.local.yaml is read from the directory of the\nworkspace file.",
 		"The files are YAML with the keys base-image, auto-update",
 		"The mounts of all files add up.",
+		"curb asks before it uses a new mount from a workspace file.",
+		"Asks for no approval.",
 		"curb follows a symlink in the path of the workspace or of a mount only if",
 		"relabelled for SELinux",
 		"Arguments after -- go to the tool",

@@ -17,6 +17,7 @@ The command sits in `cmd/curb`. All other packages sit under `internal/`.
 - `cli` is the composition root. It owns the command line, all user output and the exit codes.
 - `config` owns the configuration files and their format.
 - `mount` owns the mount specs and the rules for safe mounts.
+- `approval` owns the stored approvals of the user and their format.
 - `tool` owns the notion of a tool and the registry.
 - `tool/claude` and `tool/copilot` each own the knowledge of one tool.
 - `image` owns the images, their names, labels and locks. The common image is the lower layer. Each tool image sits on top of it.
@@ -28,7 +29,8 @@ The command sits in `cmd/curb`. All other packages sit under `internal/`.
 
 ```
 cmd/curb -> cli
-cli -> config, mount, tool, tool/claude, tool/copilot, imagebuilder, bindings, podman
+cli -> config, mount, tool, tool/claude, tool/copilot, imagebuilder, bindings, podman, approval
+approval -> mount
 bindings -> mount, podman
 tool/claude, tool/copilot -> tool
 imagebuilder -> image
@@ -54,7 +56,8 @@ All tests run in parallel. Go does not allow a parallel test to change the envir
 
 ## Data and state
 
-- Podman holds the only lasting state. This state is the images and their labels.
+- Podman holds the only lasting state of the images. This state is the images and their labels.
+- Approvals are the one other lasting state of curb. They live in the state directory of the user. No container gets write access to them.
 - A label on each tool image records its tool version. Updates are decided against it.
 - Labels also record which Dockerfile an image comes from and which common image a tool image sits on. An image is stale when either has changed.
 - A tool Dockerfile is a contract between `image` and its tool package.
@@ -89,17 +92,31 @@ curb is one static Go binary with the Dockerfiles embedded. It needs no share di
 
 curb ends by replacing itself with `podman run`. Podman then owns the terminal and Ctrl+C. Its exit code becomes the exit code of curb. The podman Go bindings were rejected. They need a running service and pull a large tree of modules.
 
-### No daemon and no state file
+### No daemon and no image state file
 
 curb runs no daemon. Each run starts, does its work and ends. A daemon would be one more process to start and to watch. The images must be current only at a start. So the start brings them up to date.
 
-curb keeps no state file. The images are the state. Podman knows whether an image exists. A label says which tool version an image holds. Another label marks every image that curb builds. A state file could differ from the images. The user and other programs can remove an image at any time.
+curb keeps no state file for the images. The images are the state. Podman knows whether an image exists. A label says which tool version an image holds. Another label marks every image that curb builds. A state file could differ from the images. The user and other programs can remove an image at any time.
 
 These would break the shape:
 
 - a background process such as a background rebuild
 - a file that records the state of an image or the latest version
 - an image that curb builds without the label that marks it as built by curb
+
+Approvals need files of their own. Podman does not know them. A tool must not be able to write them. curb cannot derive them from anything else.
+
+### Approval of mounts
+
+The tool can write the workspace. So it can add mounts to a workspace configuration file. curb therefore asks the user on the host before it uses a new mount from such a file. Mounts from the user configuration file and the command line come from the user and need no approval.
+
+An approval covers the physical paths and not the content of the file.
+
+Rejected alternatives:
+
+- read-only mounts of the configuration files, because they break git in the container
+- a hash of the configuration file, because it misses a source that leads to another place
+- a flag to approve, because curb could then start with mounts that no user has read
 
 ### Symlinks in mounted paths
 

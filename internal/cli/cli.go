@@ -183,6 +183,7 @@ loop:
 		if err != nil {
 			return cliOptions{}, err
 		}
+		m.TrustedOrigin = true
 		o.mounts = append(o.mounts, m)
 	}
 	return cliOptions{command: toolCommand, tool: o}, nil
@@ -284,6 +285,7 @@ workspace file. It is ignored if there is no workspace file. Later files take
 precedence over earlier ones.
 The files are YAML with the keys base-image, auto-update and mounts.
 The mounts of all files add up. Options take precedence over all files.
+curb asks before it uses a new mount from a workspace file.
 
 curb follows a symlink in the path of the workspace or of a mount only if the
 link lies directly in your home, in a directory on the way to it or in
@@ -314,7 +316,8 @@ Options:
                              update is off. With --rebuild,
                              rebuild instead. Then exit without starting
                              the tool. Exit non-zero if the check or the
-                             update failed. Arguments after -- are ignored.
+                             update failed. Asks for no approval.
+                             Arguments after -- are ignored.
   --no-auto-update           Do not check for a new release of the tool
                              (default: check at each start). Images with a
                              changed Dockerfile still get rebuilt.

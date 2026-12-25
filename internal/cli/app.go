@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sekogan/curb/internal/approval"
 	"github.com/sekogan/curb/internal/bindings"
 	"github.com/sekogan/curb/internal/config"
 	"github.com/sekogan/curb/internal/imagebuilder"
@@ -37,9 +38,11 @@ const version = "2.1.0"
 // getenv returns the value of an environment variable, or "" when it is not set.
 // podmanCommand is the podman command. A name without a slash is looked up on PATH.
 // currentUser returns the name of the current user.
+// isInteractive means that the user can read stderr and answer on stdin.
 type app struct {
 	getenv        func(string) string
 	workDir       string
+	stdin         io.Reader
 	stdout        io.Writer
 	stderr        io.Writer
 	podmanCommand string
@@ -47,6 +50,7 @@ type app struct {
 	registry      *tool.Registry
 	log           *log.Logger
 	waitForEnter  func()
+	isInteractive bool
 }
 
 // options are the options in effect for one start.
@@ -79,6 +83,7 @@ func Main(args []string) int {
 	a := &app{
 		getenv:        os.Getenv,
 		workDir:       workDir,
+		stdin:         os.Stdin,
 		stdout:        os.Stdout,
 		stderr:        os.Stderr,
 		podmanCommand: "podman",
@@ -86,6 +91,7 @@ func Main(args []string) int {
 		registry:      registry,
 		log:           logger,
 		waitForEnter:  func() { waitForEnterKey(os.Stdin, logger) },
+		isInteractive: isTerminal(os.Stdin) && isTerminal(os.Stderr),
 	}
 	return a.run(args)
 }
@@ -197,6 +203,7 @@ func (a *app) runInitCommand(opts initOptions) error {
 // The options override the configuration files.
 // It brings the images up to date and replaces curb with the container.
 // A bad mount fails before any image work.
+// Without --no-run curb then asks for the approval of new mounts.
 // A path that changed during the image work fails before the container starts.
 // Ctrl+C stops the image steps. It returns only on failure or for --no-run.
 func (a *app) runToolCommand(opts toolOptions) error {
@@ -235,7 +242,9 @@ func (a *app) runToolCommand(opts toolOptions) error {
 	if err != nil {
 		return err
 	}
-	protectedHostPaths := config.ProtectedUserPaths(hostHomeDir)
+	stateDir := stateDir(a.getenv, hostHomeDir)
+	approvalDir := filepath.Join(stateDir, "approvals")
+	protectedHostPaths := append(config.ProtectedUserPaths(hostHomeDir), approvalDir)
 	if err := checkPaths(o, homeMounts, linkDirs, protectedHostPaths); err != nil {
 		return err
 	}
@@ -243,9 +252,14 @@ func (a *app) runToolCommand(opts toolOptions) error {
 	if err != nil {
 		return errors.New("cannot find podman on PATH")
 	}
+	if !o.noRun {
+		if err := a.approveStart(approval.NewStore(approvalDir), o); err != nil {
+			return err
+		}
+	}
 	builder := imagebuilder.New(imagebuilder.Config{
 		Engine:       podman.CLI{BinPath: podmanPath},
-		LockDir:      lockDir(a.getenv, hostHomeDir),
+		LockDir:      stateDir,
 		BaseImage:    o.baseImage,
 		User:         userName,
 		UID:          os.Getuid(),
@@ -315,17 +329,18 @@ func currentUserName() (string, error) {
 	return u.Username, nil
 }
 
-// lockDirName is the name of the directory of the image locks in the state directory.
-const lockDirName = "curb2"
+// stateDirName is the name of the directory of curb in the state directory of the user.
+const stateDirName = "curb2"
 
-// lockDir returns the directory of the image locks under the home directory hostHomeDir.
+// stateDir returns the state directory of curb under the home directory hostHomeDir.
 // It is $XDG_STATE_HOME/curb2, or ~/.local/state/curb2 when XDG_STATE_HOME is not set.
+// It ignores a relative XDG_STATE_HOME, as the XDG specification demands.
 // getenv reads the environment.
-func lockDir(getenv func(string) string, hostHomeDir string) string {
-	if stateDir := getenv("XDG_STATE_HOME"); stateDir != "" {
-		return filepath.Join(stateDir, lockDirName)
+func stateDir(getenv func(string) string, hostHomeDir string) string {
+	if userStateDir := getenv("XDG_STATE_HOME"); filepath.IsAbs(userStateDir) {
+		return filepath.Join(userStateDir, stateDirName)
 	}
-	return filepath.Join(hostHomeDir, ".local", "state", lockDirName)
+	return filepath.Join(hostHomeDir, ".local", "state", stateDirName)
 }
 
 // mergeOptions returns the options in effect. An option on the command line wins.

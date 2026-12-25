@@ -108,10 +108,14 @@ func Default() Config {
 // of earlier files. No file can remove them. A leading ~/ in a mount source
 // means the user home. A relative source is relative to the workspace.
 // Each mount has the path of its file as its ConfigPath.
+// Only the mounts of the user file have a trusted origin.
 func Read(hostHomeDir, workspaceDir string) (Config, error) {
 	c := Default()
 	if err := c.readFile(userConfigPath(hostHomeDir), hostHomeDir, workspaceDir); err != nil {
 		return Config{}, err
+	}
+	for i := range c.Mounts {
+		c.Mounts[i].TrustedOrigin = true
 	}
 	if workspaceConfigPath := FindWorkspaceConfig(workspaceDir); workspaceConfigPath != "" {
 		if err := c.readFile(workspaceConfigPath, hostHomeDir, workspaceDir); err != nil {

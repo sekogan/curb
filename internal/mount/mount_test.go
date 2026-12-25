@@ -578,6 +578,32 @@ func TestParseSpecCleansContainerPath(t *testing.T) {
 	}
 }
 
+func TestSelectUntrusted(t *testing.T) {
+	t.Parallel()
+	a := Mount{HostPath: "/a", ContainerPath: "/x", ConfigPath: "/work/curb.yaml"}
+	localA := Mount{HostPath: "/a", ContainerPath: "/x", ConfigPath: "/work/curb.local.yaml"}
+	trustedA := Mount{HostPath: "/a", ContainerPath: "/x", TrustedOrigin: true}
+	trustedRW := Mount{HostPath: "/a", ContainerPath: "/x", RW: true, TrustedOrigin: true}
+	trustedElsewhere := Mount{HostPath: "/a", ContainerPath: "/y", TrustedOrigin: true}
+	tests := []struct {
+		name         string
+		mounts, want []Mount
+	}{
+		{"no trusted mount", []Mount{a, localA}, []Mount{a, localA}},
+		{"equal trusted mount before", []Mount{trustedA, a, localA}, nil},
+		{"equal trusted mount after", []Mount{a, trustedA}, nil},
+		{"trusted mounts that differ", []Mount{trustedRW, trustedElsewhere, a}, []Mount{a}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := SelectUntrusted(tt.mounts); !slices.Equal(got, tt.want) {
+				t.Errorf("SelectUntrusted = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestRemoveDuplicates(t *testing.T) {
 	t.Parallel()
 	a := Mount{HostPath: "/a", ContainerPath: "/x", ConfigPath: "/work/curb.yaml"}

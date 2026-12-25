@@ -241,6 +241,29 @@ func TestRead(t *testing.T) {
 	}
 }
 
+func TestReadTrustsOnlyTheUserFile(t *testing.T) {
+	t.Parallel()
+	d := newTestDirs(t)
+	makeDirs(t, d.workspaceDir, "u", "w", "l")
+	userConfigPath := filepath.Join(d.hostHomeDir, ".config", FileName)
+	writeFile(t, userConfigPath, "mounts: [u]\n")
+	if err := os.Symlink(userConfigPath, filepath.Join(d.workspaceDir, FileName)); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(d.workspaceDir, LocalFileName), "mounts: [l]\n")
+	c, err := Read(d.hostHomeDir, d.workspaceDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []bool
+	for _, m := range c.Mounts {
+		got = append(got, m.TrustedOrigin)
+	}
+	if want := []bool{true, false, false}; !slices.Equal(got, want) {
+		t.Errorf("trusted origins = %v, want %v", got, want)
+	}
+}
+
 func TestReadWorkspaceConfigWins(t *testing.T) {
 	t.Parallel()
 	d := newTestDirs(t)

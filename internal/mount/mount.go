@@ -29,11 +29,23 @@ type Mount struct {
 	ConfigPath string
 	// SourcePath is the absolute source path before symlinks are resolved.
 	SourcePath string
+	// TrustedOrigin means that the user gave the mount in the user file or on the command line.
+	// A tool can write any other origin.
+	TrustedOrigin bool
+}
+
+// Mode returns the mode of m, "ro" or "rw".
+func (m Mount) Mode() string {
+	if m.RW {
+		return "rw"
+	}
+	return "ro"
 }
 
 // ParseSpec turns SRC[:DEST][:ro|rw] into a relabelled Mount. A relative SRC is
 // resolved against workspaceDir. Without DEST the ContainerPath is the HostPath.
 // The HostPath and the ContainerPath are clean: they have no trailing slash and no "..".
+// ConfigPath and TrustedOrigin stay unset.
 func ParseSpec(spec, workspaceDir string) (Mount, error) {
 	fields := splitSpec(spec)
 	srcPath := fields[0]
@@ -126,6 +138,24 @@ func RemoveDuplicates(mounts []Mount) []Mount {
 	return unique
 }
 
+// SelectUntrusted returns the mounts without a trusted origin.
+// It leaves out a mount that is equal to one with a trusted origin, as RemoveDuplicates compares them.
+// Such a mount adds no access. The order stays. Equal untrusted mounts all stay.
+func SelectUntrusted(mounts []Mount) []Mount {
+	var trusted, untrusted []Mount
+	for _, m := range mounts {
+		if m.TrustedOrigin {
+			trusted = append(trusted, m)
+		}
+	}
+	for _, m := range mounts {
+		if !m.TrustedOrigin && !slices.ContainsFunc(trusted, m.equals) {
+			untrusted = append(untrusted, m)
+		}
+	}
+	return untrusted
+}
+
 func (m Mount) equals(other Mount) bool {
 	return m.HostPath == other.HostPath && m.ContainerPath == other.ContainerPath && m.RW == other.RW
 }
@@ -166,16 +196,9 @@ func checkConflictsNone(m Mount, earlierMounts []Mount) error {
 			origin = "'" + earlier.ConfigPath + "'"
 		}
 		return fmt.Errorf("cannot mount '%s' at '%s' as %s: %s already mounts '%s' there as %s",
-			m.HostPath, m.ContainerPath, m.mode(), origin, earlier.HostPath, earlier.mode())
+			m.HostPath, m.ContainerPath, m.Mode(), origin, earlier.HostPath, earlier.Mode())
 	}
 	return nil
-}
-
-func (m Mount) mode() string {
-	if m.RW {
-		return "rw"
-	}
-	return "ro"
 }
 
 // checkContainerPath returns an error when the container path breaks the container rules.

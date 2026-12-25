@@ -9,6 +9,7 @@ The project directory is mounted at the same path as on the host, with symlinks 
 - a directory that would hide paths the container needs, such as `/`
 - your home directory and each directory that contains it
 - `~/.config`, because the tool could then change your own curb configuration
+- a directory that contains the approvals of curb
 - a host system directory such as `/usr` and anything under it
 - a directory with a colon in its physical path
 
@@ -48,13 +49,14 @@ podman kill --signal CONT <container>
 - **Custom base images.** Build any tool on top of a Debian/Ubuntu or RHEL/Fedora/UBI image. Then the container has the exact toolchain your project needs.
 - **Per-project configuration.** Commit a `curb.yaml` (written by `curb init`) or `.config/curb.yaml` to pin the base image for a project. If both exist, `curb.yaml` wins.
 - **Local configuration.** Put your own settings for a project into `curb.local.yaml` next to its configuration file. Do not commit it.
-- **Extra mounts.** Mount more host directories into the container. They are read-only by default. Use `-m/--mount` or the `mounts` list in `curb.yaml`. A mount goes to the host path of its source unless `SRC:DEST` names another path. A mount must not hide a system directory of the container or a path that curb mounts itself. It must not lie inside a path that curb mounts itself. Its source must not be a host system directory, contain one or lie inside one. The physical path of its source must not hold a colon. A read-write mount must not contain `~/.config` or your own `curb.yaml` there. A directory inside `~/.config` is fine.
+- **Extra mounts.** Mount more host directories into the container. They are read-only by default. Use `-m/--mount` or the `mounts` list in `curb.yaml`. A mount goes to the host path of its source unless `SRC:DEST` names another path. A mount must not hide a system directory of the container or a path that curb mounts itself. It must not lie inside a path that curb mounts itself. Its source must not be a host system directory, contain one or lie inside one. The physical path of its source must not hold a colon. A read-write mount must not contain `~/.config` or your own `curb.yaml` there. It must not contain the approvals of curb. A directory inside `~/.config` is fine.
+- **Approval of mounts.** curb asks once before it uses a mount from a configuration file in the workspace.
 - **SELinux-aware.** Volume mounts are labelled correctly for SELinux hosts (Fedora, RHEL).
 
 > [!WARNING]
 > All tools run in **no-confirmation mode**: `--dangerously-skip-permissions` for Claude and `--yolo` for Copilot. So they run commands without asking. The container limits what they can reach. But it does **not** make this fully safe. A prompt injection attack can still make the tool send the contents of your working directory elsewhere.
 >
-> The tool can also change the configuration files in the workspace and in its `.config` directory. These are `curb.yaml` and `curb.local.yaml`. Mounts that it adds there take effect at the next start. The tool then reaches more of your host. Check the configuration files before you start curb again. `git status` may not show such a change, because `curb.local.yaml` is usually ignored.
+> The tool can also change the configuration files in the workspace and in its `.config` directory. These are `curb.yaml` and `curb.local.yaml`. So curb asks you before it uses a new mount from them. Read each path before you type `y`. An approved mount gives the tool more of your host. `git status` may not show such a change, because `curb.local.yaml` is usually ignored.
 
 ## Configuration
 
@@ -90,6 +92,20 @@ mounts:
 
 The `mounts` of the workspace file add to the `mounts` of the user file. The `mounts` of `curb.local.yaml` add to both. They never replace them. No file can remove a mount of an earlier file. curb refuses two mounts at one container path if their sources or modes differ. The `-m` and `--mount` options add to the final list.
 
+### Approval of mounts
+
+The tool can write the workspace. So curb does not trust the mounts of `curb.yaml` and `curb.local.yaml` there. It asks for your approval before any image work. Mounts from `~/.config/curb.yaml` and `-m` need no approval. A workspace mount that repeats one of them needs none either.
+
+curb lists the new mounts of each file. Then it asks one question for all of them. Type `y` or `yes` to approve them all. Any other answer stops curb. An approval covers one physical source path, container path and mode in one workspace. curb asks again when one of them changes. A changed `base-image` needs no approval.
+
+Without a terminal curb cannot ask. It then lists the mounts and fails. Start curb once in a terminal to approve them. `--no-run` starts no container, so it asks nothing.
+
+The approvals are small text files in `~/.local/state/curb2/approvals`. If `XDG_STATE_HOME` is set, they are in `$XDG_STATE_HOME/curb2/approvals`. To take an approval back, delete its file. To take all back, delete the directory. This finds the approvals for one path:
+
+```sh
+grep -l datasets ~/.local/state/curb2/approvals/*
+```
+
 ### Symlinks
 
 A tool can replace a directory or a file in its workspace with a symlink. The next start would then mount another host path. So curb follows a symlink only in places that no tool can write. The link must lie directly in one of these directories:
@@ -124,7 +140,7 @@ A failed check does not stop the rebuild for a changed Dockerfile. curb then pri
 
 `base` fails for a base image that exists only locally.
 
-`--no-run` builds the missing images. It rebuilds images with a changed Dockerfile. It also updates the tool layer unless the update is off. With `--rebuild` it rebuilds the image instead. Then it exits without starting the tool. The exit code is not zero if the check or the update failed. It ignores arguments after `--`. So a script can add it to any command line it already uses.
+`--no-run` builds the missing images. It rebuilds images with a changed Dockerfile. It also updates the tool layer unless the update is off. With `--rebuild` it rebuilds the image instead. Then it exits without starting the tool. The exit code is not zero if the check or the update failed. It asks for no approval. It ignores arguments after `--`. So a script can add it to any command line it already uses.
 
 To avoid the wait at the first start of the day, run `--no-run` from cron:
 

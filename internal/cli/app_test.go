@@ -58,13 +58,14 @@ func (d testDirs) expandDirs(s string) string {
 }
 
 // newTestApp returns an app in workDir with the environment env and the user dev.
-// Its podman command names a missing file.
+// Its podman command names a missing file. It has no terminal.
 func newTestApp(t *testing.T, workDir string, env map[string]string) *app {
 	t.Helper()
 	stderr := &syncBuffer{}
 	return &app{
 		getenv:        envOf(env),
 		workDir:       workDir,
+		stdin:         strings.NewReader(""),
 		stdout:        &syncBuffer{},
 		stderr:        stderr,
 		podmanCommand: filepath.Join(t.TempDir(), "missing-podman"),
@@ -450,13 +451,20 @@ func TestCurrentUserName(t *testing.T) {
 	}
 }
 
-func TestLockDir(t *testing.T) {
+func TestStateDir(t *testing.T) {
 	t.Parallel()
-	if got, want := lockDir(envOf(nil), "/h"), "/h/.local/state/curb2"; got != want {
-		t.Errorf("lockDir = %q, want %q", got, want)
+	tests := []struct{ name, userStateDir, want string }{
+		{"not set", "", "/h/.local/state/curb2"},
+		{"absolute", "/state", "/state/curb2"},
+		{"relative", "state", "/h/.local/state/curb2"},
 	}
-	if got, want := lockDir(envOf(map[string]string{"XDG_STATE_HOME": "/state"}), "/h"), "/state/curb2"; got != want {
-		t.Errorf("lockDir with XDG_STATE_HOME = %q, want %q", got, want)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := stateDir(envOf(map[string]string{"XDG_STATE_HOME": tt.userStateDir}), "/h"); got != tt.want {
+				t.Errorf("stateDir = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -585,7 +593,7 @@ func TestMergedOptionsUsePhysicalWorkspace(t *testing.T) {
 		t.Errorf("workspace = %q, want %q", o.workspaceDir, realDir)
 	}
 	srcDir := filepath.Join(realDir, "src")
-	want := []mount.Mount{{HostPath: srcDir, ContainerPath: srcDir, Relabel: true, SourcePath: srcDir}}
+	want := []mount.Mount{{HostPath: srcDir, ContainerPath: srcDir, Relabel: true, SourcePath: srcDir, TrustedOrigin: true}}
 	if !reflect.DeepEqual(o.mounts, want) {
 		t.Errorf("mounts = %+v, want %+v", o.mounts, want)
 	}
@@ -596,7 +604,7 @@ func TestMergedOptionsKeepExplicitDest(t *testing.T) {
 	d := newTestDirs(t, "", "")
 	makeDirs(t, d.workspaceDir, "a")
 	o := mergeTestOptions(t, d.app(t), "-m", "a:/usr:rw")
-	want := []mount.Mount{{HostPath: filepath.Join(d.workspaceDir, "a"), ContainerPath: "/usr", RW: true, Relabel: true, SourcePath: filepath.Join(d.workspaceDir, "a")}}
+	want := []mount.Mount{{HostPath: filepath.Join(d.workspaceDir, "a"), ContainerPath: "/usr", RW: true, Relabel: true, SourcePath: filepath.Join(d.workspaceDir, "a"), TrustedOrigin: true}}
 	if !reflect.DeepEqual(o.mounts, want) {
 		t.Errorf("mounts = %+v, want %+v", o.mounts, want)
 	}
