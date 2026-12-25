@@ -71,6 +71,7 @@ func (b *Bindings) ProtectedPaths() []string {
 
 // HomeMounts returns the mounts of paths in the host home.
 // They are the paths that the tool needs, read-write, and then the git paths that exist now, read-only.
+// The host paths may go through symlinks.
 func (b *Bindings) HomeMounts() []mount.Mount {
 	var mounts []mount.Mount
 	for _, p := range b.cfg.RequiredHomePaths {
@@ -85,7 +86,7 @@ func (b *Bindings) HomeMounts() []mount.Mount {
 }
 
 // RunOptions returns the podman run of image with the tool arguments
-// toolArgs. homeMounts are the mounts of HomeMounts.
+// toolArgs. homeMounts are the mounts of HomeMounts with physical host paths.
 func (b *Bindings) RunOptions(image string, homeMounts []mount.Mount, toolArgs []string) podman.RunOptions {
 	return b.runOptions(image, homeMounts, toolArgs, findOptionalHostFiles(etcGitconfigPath, b.cfg.Getenv("SSH_AUTH_SOCK")))
 }
@@ -129,11 +130,13 @@ func (b *Bindings) runOptions(image string, homeMounts []mount.Mount, toolArgs [
 // homeMount returns a relabelled mount of the home path p of the host home.
 // The container path is the same path under the container home. rw makes it read-write.
 func (b *Bindings) homeMount(p string, rw bool) mount.Mount {
+	hostPath := filepath.Join(b.cfg.HostHomeDir, filepath.FromSlash(p))
 	return mount.Mount{
-		HostPath:      filepath.Join(b.cfg.HostHomeDir, filepath.FromSlash(p)),
+		HostPath:      hostPath,
 		ContainerPath: path.Join(b.cfg.ContainerHomeDir, p),
 		RW:            rw,
 		Relabel:       true,
+		SourcePath:    hostPath,
 	}
 }
 

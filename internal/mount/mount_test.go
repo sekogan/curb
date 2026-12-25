@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -91,6 +92,10 @@ func TestParseSpec(t *testing.T) {
 		t.Run(tc.spec, func(t *testing.T) {
 			t.Parallel()
 			tc.want.Relabel = true
+			tc.want.SourcePath, _, _ = strings.Cut(tc.spec, ":")
+			if !filepath.IsAbs(tc.want.SourcePath) {
+				tc.want.SourcePath = filepath.Join(workspaceDir, tc.want.SourcePath)
+			}
 			m, err := ParseSpec(tc.spec, workspaceDir)
 			if err != nil {
 				t.Fatalf("ParseSpec(%q): %v", tc.spec, err)

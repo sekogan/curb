@@ -147,8 +147,8 @@ func TestReadFileParsesMounts(t *testing.T) {
 	aDir := filepath.Join(d.workspaceDir, "a")
 	hDir := filepath.Join(d.hostHomeDir, "h")
 	want := []mount.Mount{
-		{HostPath: aDir, ContainerPath: aDir, Relabel: true, ConfigPath: configPath},
-		{HostPath: hDir, ContainerPath: "/data", RW: true, Relabel: true, ConfigPath: configPath},
+		{HostPath: aDir, ContainerPath: aDir, Relabel: true, ConfigPath: configPath, SourcePath: aDir},
+		{HostPath: hDir, ContainerPath: "/data", RW: true, Relabel: true, ConfigPath: configPath, SourcePath: hDir},
 	}
 	if !reflect.DeepEqual(c.Mounts, want) {
 		t.Errorf("mounts %+v, want %+v", c.Mounts, want)

@@ -27,8 +27,8 @@ func TestRunOptionsPlain(t *testing.T) {
 		WorkDir: "/work",
 		Mounts: []mount.Mount{
 			{HostPath: "/work", ContainerPath: "/work", RW: true, Relabel: true},
-			{HostPath: "/h/.tool.json", ContainerPath: "/home/dev/.tool.json", RW: true, Relabel: true},
-			{HostPath: "/h/.tool", ContainerPath: "/home/dev/.tool", RW: true, Relabel: true},
+			{HostPath: "/h/.tool.json", ContainerPath: "/home/dev/.tool.json", RW: true, Relabel: true, SourcePath: "/h/.tool.json"},
+			{HostPath: "/h/.tool", ContainerPath: "/home/dev/.tool", RW: true, Relabel: true, SourcePath: "/h/.tool"},
 		},
 		Env: []string{"TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"},
 	}
@@ -130,6 +130,9 @@ func TestHomeMounts(t *testing.T) {
 				want = append(want,
 					mount.Mount{HostPath: tt.hostHomeDir + "/.gitconfig", ContainerPath: "/home/dev/.gitconfig", Relabel: true},
 					mount.Mount{HostPath: tt.hostHomeDir + "/.config/git", ContainerPath: "/home/dev/.config/git", Relabel: true})
+			}
+			for i := range want {
+				want[i].SourcePath = want[i].HostPath
 			}
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("HomeMounts = %+v, want %+v", got, want)

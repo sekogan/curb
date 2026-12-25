@@ -52,9 +52,8 @@ func TestToolCommandRefusesToolDirThatLinksToUserConfig(t *testing.T) {
 			d := newTestDirs(t, "", "")
 			configDir := filepath.Join(d.hostHomeDir, ".config")
 			makeDirs(t, d.hostHomeDir, ".config")
-			toolDir := filepath.Join(d.hostHomeDir, ".claude")
-			linkTestPath(t, target, toolDir)
-			want := fmt.Sprintf("cannot mount %q as rw: the tool could change %q", toolDir, configDir)
+			linkTestPath(t, target, filepath.Join(d.hostHomeDir, ".claude"))
+			want := fmt.Sprintf("cannot mount %q as rw: the tool could change %q", filepath.Join(d.hostHomeDir, target), configDir)
 			checkRunError(t, d.app(t), want, "claude")
 		})
 	}

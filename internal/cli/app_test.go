@@ -472,8 +472,8 @@ func TestMergeOptions(t *testing.T) {
 	}{
 		{
 			"configuration without options",
-			toolOptions{workspaceDir: "/w"},
-			options{workspaceDir: "/w", baseImage: "file:1", autoUpdate: true, mounts: []mount.Mount{fileMount}},
+			toolOptions{givenWorkspaceDir: "/l", workspaceDir: "/w"},
+			options{givenWorkspaceDir: "/l", workspaceDir: "/w", baseImage: "file:1", autoUpdate: true, mounts: []mount.Mount{fileMount}},
 		},
 		{
 			"options win and mounts add up",
@@ -578,11 +578,14 @@ func TestMergedOptionsUsePhysicalWorkspace(t *testing.T) {
 	}
 	o := mergeTestOptions(t, d.app(t), "-C", "link", "-m", "src")
 	realDir := filepath.Join(d.workspaceDir, "real")
+	if want := filepath.Join(d.workspaceDir, "link"); o.givenWorkspaceDir != want {
+		t.Errorf("given workspace = %q, want %q", o.givenWorkspaceDir, want)
+	}
 	if o.workspaceDir != realDir {
 		t.Errorf("workspace = %q, want %q", o.workspaceDir, realDir)
 	}
 	srcDir := filepath.Join(realDir, "src")
-	want := []mount.Mount{{HostPath: srcDir, ContainerPath: srcDir, Relabel: true}}
+	want := []mount.Mount{{HostPath: srcDir, ContainerPath: srcDir, Relabel: true, SourcePath: srcDir}}
 	if !reflect.DeepEqual(o.mounts, want) {
 		t.Errorf("mounts = %+v, want %+v", o.mounts, want)
 	}
@@ -593,7 +596,7 @@ func TestMergedOptionsKeepExplicitDest(t *testing.T) {
 	d := newTestDirs(t, "", "")
 	makeDirs(t, d.workspaceDir, "a")
 	o := mergeTestOptions(t, d.app(t), "-m", "a:/usr:rw")
-	want := []mount.Mount{{HostPath: filepath.Join(d.workspaceDir, "a"), ContainerPath: "/usr", RW: true, Relabel: true}}
+	want := []mount.Mount{{HostPath: filepath.Join(d.workspaceDir, "a"), ContainerPath: "/usr", RW: true, Relabel: true, SourcePath: filepath.Join(d.workspaceDir, "a")}}
 	if !reflect.DeepEqual(o.mounts, want) {
 		t.Errorf("mounts = %+v, want %+v", o.mounts, want)
 	}
@@ -604,12 +607,13 @@ func TestMergedOptionsFromCommandLine(t *testing.T) {
 	d := newTestDirs(t, "", "")
 	o := mergeTestOptions(t, d.app(t), "--rebuild=curb", "--no-run", "--", "-x", "y")
 	want := options{
-		workspaceDir: d.workspaceDir,
-		baseImage:    "node:lts-slim",
-		autoUpdate:   true,
-		rebuildLevel: imagebuilder.RebuildCommon,
-		noRun:        true,
-		args:         []string{"-x", "y"},
+		givenWorkspaceDir: d.workspaceDir,
+		workspaceDir:      d.workspaceDir,
+		baseImage:         "node:lts-slim",
+		autoUpdate:        true,
+		rebuildLevel:      imagebuilder.RebuildCommon,
+		noRun:             true,
+		args:              []string{"-x", "y"},
 	}
 	if !reflect.DeepEqual(o, want) {
 		t.Errorf("options = %+v, want %+v", o, want)

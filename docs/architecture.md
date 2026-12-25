@@ -101,6 +101,18 @@ These would break the shape:
 - a file that records the state of an image or the latest version
 - an image that curb builds without the label that marks it as built by curb
 
+### Symlinks in mounted paths
+
+A tool can replace a path in its workspace with a symlink. The next start would then mount what the tool chose. So curb follows a symlink only where no container can write. It refuses any other link in a path that it mounts.
+
+This rule depends on the protection of these places. curb never gives them to a container as writable.
+
+Rejected alternatives:
+
+- follow every link, because a swapped link then opens the host
+- follow only links of root, because links in the home are common, for example to dotfiles or another disk
+- ask the user about each link, because common layouts would then need many questions
+
 ### No offline mode
 
 The tools need the network to do any work. So a start without network is a fault, not a use case. curb assumes that the network works. It has no special handling for a missing network.

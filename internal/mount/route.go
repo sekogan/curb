@@ -16,10 +16,14 @@ const maxFollowedLinks = 40
 // route is the way from the root directory to path.
 // files holds each directory on the way and then the file at path.
 // The directories that hold symlinks count too.
-// The way ends early when the rest of it is missing.
+// linkPaths are the physical paths of the symlinks on the way, in order.
+// physicalPath is where path leads.
+// The files end early when the rest of the way is missing. physicalPath then still has the missing names.
 type route struct {
-	path  string
-	files []passedFile
+	path         string
+	files        []passedFile
+	linkPaths    []string
+	physicalPath string
 }
 
 // passedFile is one file on a route. behindPath means that path itself is a symlink that leads there.
@@ -52,6 +56,7 @@ func walkRoute(path string) (route, error) {
 		names = names[1:]
 		info, err := os.Lstat(nextPath)
 		if errors.Is(err, fs.ErrNotExist) {
+			r.physicalPath = filepath.Join(nextPath, filepath.Join(names...))
 			return r, nil
 		}
 		if err != nil {
@@ -65,6 +70,7 @@ func walkRoute(path string) (route, error) {
 		if followedLinks++; followedLinks > maxFollowedLinks {
 			return route{}, syscall.ELOOP
 		}
+		r.linkPaths = append(r.linkPaths, nextPath)
 		target, err := os.Readlink(nextPath)
 		if err != nil {
 			return route{}, err
@@ -75,6 +81,7 @@ func walkRoute(path string) (route, error) {
 		behindPath = behindPath || len(names) == 0
 		names = slices.Concat(splitPath(target), names)
 	}
+	r.physicalPath = currentPath
 	return r, nil
 }
 

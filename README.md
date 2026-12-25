@@ -10,6 +10,7 @@ The project directory is mounted at the same path as on the host, with symlinks 
 - your home directory and each directory that contains it
 - `~/.config`, because the tool could then change your own curb configuration
 - a host system directory such as `/usr` and anything under it
+- a directory with a colon in its physical path
 
 `~/.config` or your own `curb.yaml` there may be a symlink. curb then also refuses the directories on the way to its target. So curb cannot run in a dotfiles repository that holds your `curb.yaml`. To run it there, replace the symlink with a file.
 
@@ -47,13 +48,13 @@ podman kill --signal CONT <container>
 - **Custom base images.** Build any tool on top of a Debian/Ubuntu or RHEL/Fedora/UBI image. Then the container has the exact toolchain your project needs.
 - **Per-project configuration.** Commit a `curb.yaml` (written by `curb init`) or `.config/curb.yaml` to pin the base image for a project. If both exist, `curb.yaml` wins.
 - **Local configuration.** Put your own settings for a project into `curb.local.yaml` next to its configuration file. Do not commit it.
-- **Extra mounts.** Mount more host directories into the container. They are read-only by default. Use `-m/--mount` or the `mounts` list in `curb.yaml`. A mount goes to the host path of its source unless `SRC:DEST` names another path. A mount must not hide a system directory of the container or a path that curb mounts itself. It must not lie inside a path that curb mounts itself. Its source must not be a host system directory, contain one or lie inside one. A read-write mount must not contain `~/.config` or your own `curb.yaml` there. A directory inside `~/.config` is fine.
+- **Extra mounts.** Mount more host directories into the container. They are read-only by default. Use `-m/--mount` or the `mounts` list in `curb.yaml`. A mount goes to the host path of its source unless `SRC:DEST` names another path. A mount must not hide a system directory of the container or a path that curb mounts itself. It must not lie inside a path that curb mounts itself. Its source must not be a host system directory, contain one or lie inside one. The physical path of its source must not hold a colon. A read-write mount must not contain `~/.config` or your own `curb.yaml` there. A directory inside `~/.config` is fine.
 - **SELinux-aware.** Volume mounts are labelled correctly for SELinux hosts (Fedora, RHEL).
 
 > [!WARNING]
 > All tools run in **no-confirmation mode**: `--dangerously-skip-permissions` for Claude and `--yolo` for Copilot. So they run commands without asking. The container limits what they can reach. But it does **not** make this fully safe. A prompt injection attack can still make the tool send the contents of your working directory elsewhere.
 >
-> The tool can also change the configuration files in the workspace and in its `.config` directory. These are `curb.yaml` and `curb.local.yaml`. Mounts that it adds there take effect at the next start. The tool then reaches more of your host. It can also replace a mount source in the workspace with a symlink to another host path. Check the configuration files and the mount sources before you start curb again. `git status` may not show such a change, because `curb.local.yaml` is usually ignored.
+> The tool can also change the configuration files in the workspace and in its `.config` directory. These are `curb.yaml` and `curb.local.yaml`. Mounts that it adds there take effect at the next start. The tool then reaches more of your host. Check the configuration files before you start curb again. `git status` may not show such a change, because `curb.local.yaml` is usually ignored.
 
 ## Configuration
 
@@ -88,6 +89,18 @@ mounts:
 ```
 
 The `mounts` of the workspace file add to the `mounts` of the user file. The `mounts` of `curb.local.yaml` add to both. They never replace them. No file can remove a mount of an earlier file. curb refuses two mounts at one container path if their sources or modes differ. The `-m` and `--mount` options add to the final list.
+
+### Symlinks
+
+A tool can replace a directory or a file in its workspace with a symlink. The next start would then mount another host path. So curb follows a symlink only in places that no tool can write. The link must lie directly in one of these directories:
+
+- your home, such as `~/src` or `~/.gitconfig`
+- a directory on the way to your home, such as `/` with a link from `/home` to `/var/home`
+- `~/.config`
+
+curb refuses every other link in the path of the workspace or of a mount. This also covers the git files and the tool directories that curb mounts itself. The error names the link and its target. If the target is right, use the physical path instead. `--no-run` follows the same rule, because the later start would fail anyway.
+
+curb cannot see a link to the workspace if your shell shows the physical path. This happens after `cd -P`.
 
 ## Updating the image
 

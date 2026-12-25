@@ -27,11 +27,13 @@ type Mount struct {
 	// ConfigPath is the path of the configuration file that gave the mount.
 	// It is "" for a mount from the command line.
 	ConfigPath string
+	// SourcePath is the absolute source path before symlinks are resolved.
+	SourcePath string
 }
 
 // ParseSpec turns SRC[:DEST][:ro|rw] into a relabelled Mount. A relative SRC is
 // resolved against workspaceDir. Without DEST the ContainerPath is the HostPath.
-// Both paths of the Mount are clean: they have no trailing slash and no "..".
+// The HostPath and the ContainerPath are clean: they have no trailing slash and no "..".
 func ParseSpec(spec, workspaceDir string) (Mount, error) {
 	fields := splitSpec(spec)
 	srcPath := fields[0]
@@ -55,11 +57,15 @@ func ParseSpec(spec, workspaceDir string) (Mount, error) {
 	if srcPath == "" {
 		return Mount{}, fmt.Errorf("invalid mount spec '%s': empty source", spec)
 	}
-	hostPath, err := physicalPath(srcPath, workspaceDir)
+	sourcePath := srcPath
+	if !filepath.IsAbs(sourcePath) {
+		sourcePath = filepath.Join(workspaceDir, sourcePath)
+	}
+	hostPath, err := filepath.EvalSymlinks(sourcePath)
 	if err != nil {
 		return Mount{}, fmt.Errorf("mount source '%s' does not exist", srcPath)
 	}
-	m := Mount{HostPath: hostPath, ContainerPath: destPath, RW: mode == "rw", Relabel: true}
+	m := Mount{HostPath: hostPath, ContainerPath: destPath, RW: mode == "rw", Relabel: true, SourcePath: sourcePath}
 	if destPath == "" {
 		m.ContainerPath = hostPath
 	}
@@ -72,13 +78,6 @@ func splitSpec(spec string) []string {
 		fields = fields[:len(fields)-1]
 	}
 	return fields
-}
-
-func physicalPath(srcPath, workspaceDir string) (string, error) {
-	if !filepath.IsAbs(srcPath) {
-		srcPath = filepath.Join(workspaceDir, srcPath)
-	}
-	return filepath.EvalSymlinks(srcPath)
 }
 
 // CheckMounts checks the user mounts in order and then the workspace.

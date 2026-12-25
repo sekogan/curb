@@ -51,14 +51,16 @@ type app struct {
 
 // options are the options in effect for one start.
 // They merge the command line and the workspace configuration.
+// givenWorkspaceDir is the path of the workspace as the user gave it. workspaceDir is its physical path.
 type options struct {
-	workspaceDir string
-	baseImage    string
-	autoUpdate   bool
-	mounts       []mount.Mount
-	rebuildLevel imagebuilder.RebuildLevel
-	noRun        bool
-	args         []string
+	givenWorkspaceDir string
+	workspaceDir      string
+	baseImage         string
+	autoUpdate        bool
+	mounts            []mount.Mount
+	rebuildLevel      imagebuilder.RebuildLevel
+	noRun             bool
+	args              []string
 }
 
 // Main runs curb with the command-line arguments args. It returns the exit code.
@@ -224,7 +226,17 @@ func (a *app) runToolCommand(opts toolOptions) error {
 	if err := mount.CheckMounts(o.mounts, o.workspaceDir, protectedPaths); err != nil {
 		return err
 	}
-	homeMounts := b.HomeMounts()
+	linkDirs, err := mount.LinkDirs(hostHomeDir)
+	if err != nil {
+		return err
+	}
+	if err := checkLinks(o, linkDirs); err != nil {
+		return err
+	}
+	homeMounts, err := mount.ResolveHomeSources(b.HomeMounts(), linkDirs)
+	if err != nil {
+		return err
+	}
 	protectedHostPaths := config.ProtectedUserPaths(hostHomeDir)
 	if err := mount.CheckExposure(slices.Concat(o.mounts, homeMounts), o.workspaceDir, protectedHostPaths); err != nil {
 		return err
@@ -262,6 +274,14 @@ func (a *app) runToolCommand(opts toolOptions) error {
 		return err
 	}
 	return podman.CLI{BinPath: podmanPath}.ExecRun(b.RunOptions(builder.ToolImageName(), homeMounts, o.args))
+}
+
+// checkLinks returns an error when the path of the workspace or of a user mount goes through a symlink outside linkDirs.
+func checkLinks(o options, linkDirs []string) error {
+	if err := mount.CheckWorkspace(o.givenWorkspaceDir, linkDirs); err != nil {
+		return err
+	}
+	return mount.CheckSources(o.mounts, linkDirs)
 }
 
 // hostHomeDir returns the home directory that $HOME names. It must be an absolute path.
@@ -303,13 +323,14 @@ func lockDir(getenv func(string) string, hostHomeDir string) string {
 // The mounts add up. The mounts of the configuration come first.
 func mergeOptions(opts toolOptions, workspaceConfig config.Config) options {
 	o := options{
-		workspaceDir: opts.workspaceDir,
-		baseImage:    workspaceConfig.BaseImage,
-		autoUpdate:   workspaceConfig.AutoUpdate,
-		mounts:       slices.Concat(workspaceConfig.Mounts, opts.mounts),
-		rebuildLevel: opts.rebuildLevel,
-		noRun:        opts.noRun,
-		args:         opts.args,
+		givenWorkspaceDir: opts.givenWorkspaceDir,
+		workspaceDir:      opts.workspaceDir,
+		baseImage:         workspaceConfig.BaseImage,
+		autoUpdate:        workspaceConfig.AutoUpdate,
+		mounts:            slices.Concat(workspaceConfig.Mounts, opts.mounts),
+		rebuildLevel:      opts.rebuildLevel,
+		noRun:             opts.noRun,
+		args:              opts.args,
 	}
 	if opts.baseImage != "" {
 		o.baseImage = opts.baseImage
