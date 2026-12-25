@@ -233,6 +233,7 @@ func CreateWorkspaceConfig(workspaceDir, baseImage string) (string, error) {
 func template(baseImage string) []byte {
 	return fmt.Appendf(nil, `# curb configuration
 # Flags on the command line take precedence over this file.
+# So does %s next to this file in a workspace. Use it for your own settings.
 
 # Base image to build each tool on.
 # It must be Debian or Ubuntu (apt-get) or RHEL, Fedora or UBI (dnf) compatible.
@@ -252,7 +253,7 @@ base-image: %s
 # mounts:
 #   - ~/datasets
 #   - /srv/shared:/mnt/shared:rw
-`, yamlString(baseImage))
+`, LocalFileName, yamlString(baseImage))
 }
 
 func yamlString(s string) string {

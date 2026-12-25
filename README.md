@@ -78,7 +78,7 @@ mounts:
   - /srv/shared:/mnt/shared:rw
 ```
 
-The `mounts` of the workspace file add to the `mounts` of the user file. They never replace them. No file can remove a mount of an earlier file. The `-m` and `--mount` options add to the final list.
+The `mounts` of the workspace file add to the `mounts` of the user file. The `mounts` of `curb.local.yaml` add to both. They never replace them. No file can remove a mount of an earlier file. The `-m` and `--mount` options add to the final list.
 
 ## Updating the image
 
