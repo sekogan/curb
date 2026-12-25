@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -54,20 +55,20 @@ func ParseSpec(spec, workspaceDir string) (Mount, error) {
 		switch {
 		case strings.HasPrefix(field, "/"):
 			if destPath != "" {
-				return Mount{}, fmt.Errorf("invalid mount spec '%s': more than one destination", spec)
+				return Mount{}, fmt.Errorf("invalid mount spec %q: more than one destination", spec)
 			}
 			destPath = filepath.Clean(field)
 		case field == "ro" || field == "rw":
 			if mode != "" {
-				return Mount{}, fmt.Errorf("invalid mount spec '%s': more than one mode", spec)
+				return Mount{}, fmt.Errorf("invalid mount spec %q: more than one mode", spec)
 			}
 			mode = field
 		default:
-			return Mount{}, fmt.Errorf("invalid mount spec '%s': '%s' is neither an absolute DEST nor ro/rw", spec, field)
+			return Mount{}, fmt.Errorf("invalid mount spec %q: %q is neither an absolute DEST nor ro/rw", spec, field)
 		}
 	}
 	if srcPath == "" {
-		return Mount{}, fmt.Errorf("invalid mount spec '%s': empty source", spec)
+		return Mount{}, fmt.Errorf("invalid mount spec %q: empty source", spec)
 	}
 	sourcePath := srcPath
 	if !filepath.IsAbs(sourcePath) {
@@ -75,7 +76,7 @@ func ParseSpec(spec, workspaceDir string) (Mount, error) {
 	}
 	hostPath, err := filepath.EvalSymlinks(sourcePath)
 	if err != nil {
-		return Mount{}, fmt.Errorf("mount source '%s' does not exist", srcPath)
+		return Mount{}, fmt.Errorf("mount source %q does not exist", srcPath)
 	}
 	m := Mount{HostPath: hostPath, ContainerPath: destPath, RW: mode == "rw", Relabel: true, SourcePath: sourcePath}
 	if destPath == "" {
@@ -102,7 +103,7 @@ func splitSpec(spec string) []string {
 // Two mounts must not share a container path unless they have the same host path and mode.
 // The same rules hold for workspaceDir as a relabelled mount at its own path.
 // Each error is one line. It names the container path too when it differs from the host path.
-// An error of a mount with a ConfigPath starts with "<ConfigPath>: ".
+// An error of a mount with a ConfigPath starts with the quoted ConfigPath.
 func CheckMounts(mounts []Mount, workspaceDir string, protectedPaths []string) error {
 	for i, m := range mounts {
 		err := checkMount(m, workspaceDir, protectedPaths)
@@ -110,17 +111,14 @@ func CheckMounts(mounts []Mount, workspaceDir string, protectedPaths []string) e
 			err = checkConflictsNone(m, mounts[:i])
 		}
 		if err != nil {
-			if m.ConfigPath != "" {
-				return fmt.Errorf("%s: %w", m.ConfigPath, err)
-			}
-			return err
+			return m.quoteOrigin(err)
 		}
 	}
 	if err := checkContainerPath(workspaceDir, protectedPaths); err != nil {
-		return fmt.Errorf("cannot use '%s' as the workspace: %w", workspaceDir, err)
+		return fmt.Errorf("cannot use %q as the workspace: %w", workspaceDir, err)
 	}
 	if err := checkHostPath(workspaceDir); err != nil {
-		return fmt.Errorf("cannot use '%s' as the workspace: %w", workspaceDir, err)
+		return fmt.Errorf("cannot use %q as the workspace: %w", workspaceDir, err)
 	}
 	return nil
 }
@@ -164,7 +162,7 @@ func (m Mount) equals(other Mount) bool {
 // It also returns an error when m is relabelled and its host path breaks the host rule.
 func checkMount(m Mount, workspaceDir string, protectedPaths []string) error {
 	if strings.TrimSuffix(m.ContainerPath, "/") == workspaceDir {
-		return fmt.Errorf("cannot mount '%s' at '%s': the workspace is mounted there", m.HostPath, workspaceDir)
+		return fmt.Errorf("cannot mount %q at %q: the workspace is mounted there", m.HostPath, workspaceDir)
 	}
 	err := checkContainerPath(m.ContainerPath, protectedPaths)
 	if err == nil && m.Relabel {
@@ -176,9 +174,9 @@ func checkMount(m Mount, workspaceDir string, protectedPaths []string) error {
 	case err == nil:
 		return nil
 	case m.ContainerPath == m.HostPath:
-		return fmt.Errorf("cannot mount '%s': %w", m.HostPath, err)
+		return fmt.Errorf("cannot mount %q: %w", m.HostPath, err)
 	default:
-		return fmt.Errorf("cannot mount '%s' at '%s': %w", m.HostPath, m.ContainerPath, err)
+		return fmt.Errorf("cannot mount %q at %q: %w", m.HostPath, m.ContainerPath, err)
 	}
 }
 
@@ -193,9 +191,9 @@ func checkConflictsNone(m Mount, earlierMounts []Mount) error {
 		}
 		origin := "the command line"
 		if earlier.ConfigPath != "" {
-			origin = "'" + earlier.ConfigPath + "'"
+			origin = strconv.Quote(earlier.ConfigPath)
 		}
-		return fmt.Errorf("cannot mount '%s' at '%s' as %s: %s already mounts '%s' there as %s",
+		return fmt.Errorf("cannot mount %q at %q as %s: %s already mounts %q there as %s",
 			m.HostPath, m.ContainerPath, m.Mode(), origin, earlier.HostPath, earlier.Mode())
 	}
 	return nil
@@ -215,12 +213,12 @@ func checkHostPath(path string) error {
 	trimmedPath := strings.TrimSuffix(path, "/")
 	if p, found := findHiddenPath(path, systemPaths); found {
 		if p == trimmedPath {
-			return fmt.Errorf("'%s' is a host system path", path)
+			return fmt.Errorf("%q is a host system path", path)
 		}
-		return fmt.Errorf("'%s' contains the host system path '%s'", path, p)
+		return fmt.Errorf("%q contains the host system path %q", path, p)
 	}
 	if p, found := findContainingPath(trimmedPath, systemPaths); found {
-		return fmt.Errorf("'%s' is inside the host system path '%s'", path, p)
+		return fmt.Errorf("%q is inside the host system path %q", path, p)
 	}
 	return nil
 }
@@ -231,7 +229,7 @@ func checkOverlapsNone(path string, protectedPaths []string) error {
 		return err
 	}
 	if p, found := findContainingPath(path, protectedPaths); found {
-		return fmt.Errorf("'%s' is inside '%s'", path, p)
+		return fmt.Errorf("%q is inside %q", path, p)
 	}
 	return nil
 }
@@ -243,9 +241,9 @@ func checkHidesNone(path string, protectedPaths []string) error {
 	case !found:
 		return nil
 	case p == strings.TrimSuffix(path, "/"):
-		return fmt.Errorf("'%s' is a protected path", path)
+		return fmt.Errorf("%q is a protected path", path)
 	default:
-		return fmt.Errorf("'%s' hides '%s'", path, p)
+		return fmt.Errorf("%q hides %q", path, p)
 	}
 }
 

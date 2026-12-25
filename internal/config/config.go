@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/sekogan/curb/internal/mount"
@@ -139,7 +140,7 @@ func (c *Config) readFile(configPath, hostHomeDir, workspaceDir string) error {
 		return nil
 	}
 	if err != nil {
-		return err
+		return quotePath(err)
 	}
 	var f file
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
@@ -151,7 +152,7 @@ func (c *Config) readFile(configPath, hostHomeDir, workspaceDir string) error {
 	for _, spec := range f.Mounts {
 		m, err := mount.ParseSpec(expandHome(spec, hostHomeDir), workspaceDir)
 		if err != nil {
-			return fmt.Errorf("%s: %w", configPath, err)
+			return fmt.Errorf("%q: %w", configPath, err)
 		}
 		m.ConfigPath = configPath
 		mounts = append(mounts, m)
@@ -166,31 +167,53 @@ func (c *Config) readFile(configPath, hostHomeDir, workspaceDir string) error {
 	return nil
 }
 
+// quotePath returns an error of the os package with its path quoted.
+func quotePath(err error) error {
+	if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
+		return fmt.Errorf("%s %q: %w", pathErr.Op, pathErr.Path, pathErr.Err)
+	}
+	return err
+}
+
+// escape returns text with each character that is not printable as an escape. So the text stays on one line.
+func escape(text string) string {
+	var b strings.Builder
+	for _, r := range text {
+		if strconv.IsPrint(r) {
+			b.WriteRune(r)
+			continue
+		}
+		b.WriteString(strings.Trim(strconv.QuoteRune(r), "'"))
+	}
+	return b.String()
+}
+
+// yamlError returns one line for each error of the YAML parser. Each line starts with the quoted path.
 func yamlError(path string, err error) error {
 	typeErr, ok := errors.AsType[*yaml.TypeError](err)
 	if !ok {
-		return fmt.Errorf("%s: %s", path, strings.TrimPrefix(err.Error(), "yaml: "))
+		return fmt.Errorf("%q: %s", path, escape(strings.TrimPrefix(err.Error(), "yaml: ")))
 	}
 	var errs []error
 	for _, msg := range typeErr.Errors {
-		errs = append(errs, fmt.Errorf("%s: %s", path, userMessage(msg)))
+		errs = append(errs, fmt.Errorf("%q: %s", path, userMessage(msg)))
 	}
 	return errors.Join(errs...)
 }
 
 var (
-	unknownKey = regexp.MustCompile(`^(line \d+: )field (.*) not found in type config\.file$`)
-	notMapping = regexp.MustCompile(`^(line \d+: )cannot unmarshal .* into config\.file$`)
+	unknownKey = regexp.MustCompile(`(?s)^(line \d+: )field (.*) not found in type config\.file$`)
+	notMapping = regexp.MustCompile(`(?s)^(line \d+: )cannot unmarshal .* into config\.file$`)
 )
 
 func userMessage(msg string) string {
 	if m := unknownKey.FindStringSubmatch(msg); m != nil {
-		return m[1] + "unknown key '" + m[2] + "'"
+		return m[1] + "unknown key " + strconv.Quote(m[2])
 	}
 	if m := notMapping.FindStringSubmatch(msg); m != nil {
 		return m[1] + "the configuration must be a mapping of keys to values"
 	}
-	return msg
+	return escape(msg)
 }
 
 func expandHome(spec, hostHomeDir string) string {
@@ -231,7 +254,7 @@ func CreateWorkspaceConfig(workspaceDir, baseImage string) (string, error) {
 	configPath := filepath.Join(workspaceDir, FileName)
 	f, err := os.OpenFile(configPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 	if err != nil {
-		return "", err
+		return "", quotePath(err)
 	}
 	_, err = f.Write(template(baseImage))
 	if closeErr := f.Close(); err == nil {

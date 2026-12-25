@@ -32,17 +32,17 @@ func TestParseSpecErrors(t *testing.T) {
 	tests := []struct {
 		spec, want string
 	}{
-		{srcDir + ":/a:/b", "invalid mount spec '" + srcDir + ":/a:/b': more than one destination"},
-		{srcDir + ":ro:rw", "invalid mount spec '" + srcDir + ":ro:rw': more than one mode"},
-		{srcDir + ":ro:ro", "invalid mount spec '" + srcDir + ":ro:ro': more than one mode"},
-		{srcDir + ":rx", "invalid mount spec '" + srcDir + ":rx': 'rx' is neither an absolute DEST nor ro/rw"},
-		{srcDir + ":rel/dest", "invalid mount spec '" + srcDir + ":rel/dest': 'rel/dest' is neither an absolute DEST nor ro/rw"},
-		{srcDir + "::ro", "invalid mount spec '" + srcDir + "::ro': '' is neither an absolute DEST nor ro/rw"},
-		{"", "invalid mount spec '': empty source"},
-		{":/dest", "invalid mount spec ':/dest': empty source"},
-		{":ro", "invalid mount spec ':ro': empty source"},
-		{"missing", "mount source 'missing' does not exist"},
-		{"/no/such/path:/dest", "mount source '/no/such/path' does not exist"},
+		{srcDir + ":/a:/b", "invalid mount spec \"" + srcDir + ":/a:/b\": more than one destination"},
+		{srcDir + ":ro:rw", "invalid mount spec \"" + srcDir + ":ro:rw\": more than one mode"},
+		{srcDir + ":ro:ro", "invalid mount spec \"" + srcDir + ":ro:ro\": more than one mode"},
+		{srcDir + ":rx", "invalid mount spec \"" + srcDir + ":rx\": \"rx\" is neither an absolute DEST nor ro/rw"},
+		{srcDir + ":rel/dest", "invalid mount spec \"" + srcDir + ":rel/dest\": \"rel/dest\" is neither an absolute DEST nor ro/rw"},
+		{srcDir + "::ro", "invalid mount spec \"" + srcDir + "::ro\": \"\" is neither an absolute DEST nor ro/rw"},
+		{"", "invalid mount spec \"\": empty source"},
+		{":/dest", "invalid mount spec \":/dest\": empty source"},
+		{":ro", "invalid mount spec \":ro\": empty source"},
+		{"missing", "mount source \"missing\" does not exist"},
+		{"/no/such/path:/dest", "mount source \"/no/such/path\" does not exist"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.spec, func(t *testing.T) {
@@ -114,28 +114,28 @@ func TestCheckMountsProtectsPaths(t *testing.T) {
 	tests := []struct {
 		path, want string
 	}{
-		{"/", "hides '/home/u/.gitconfig'"},
-		{"/home", "hides '/home/u/.gitconfig'"},
-		{"/home/u", "hides '/home/u/.gitconfig'"},
-		{"/home/u/", "hides '/home/u/.gitconfig'"},
-		{"/home/u/.config", "hides '/home/u/.config/git'"},
+		{"/", "hides \"/home/u/.gitconfig\""},
+		{"/home", "hides \"/home/u/.gitconfig\""},
+		{"/home/u", "hides \"/home/u/.gitconfig\""},
+		{"/home/u/", "hides \"/home/u/.gitconfig\""},
+		{"/home/u/.config", "hides \"/home/u/.config/git\""},
 		{"/home/u/.claude", "is a protected path"},
-		{"/home/u/.claude/x", "is inside '/home/u/.claude'"},
-		{"/home/u/.config/git/sub", "is inside '/home/u/.config/git'"},
+		{"/home/u/.claude/x", "is inside \"/home/u/.claude\""},
+		{"/home/u/.config/git/sub", "is inside \"/home/u/.config/git\""},
 		{"/usr", "is a protected path"},
-		{"/usr/local/src", "is inside the host system path '/usr'"},
-		{"/var", "hides '/var/lib'"},
-		{"/var/lib/x", "is inside the host system path '/var/lib'"},
-		{"/var/cache/x", "is inside the host system path '/var/cache'"},
+		{"/usr/local/src", "is inside the host system path \"/usr\""},
+		{"/var", "hides \"/var/lib\""},
+		{"/var/lib/x", "is inside the host system path \"/var/lib\""},
+		{"/var/cache/x", "is inside the host system path \"/var/cache\""},
 		{"/tmp", "is a protected path"},
 		{"/var/tmp", "is a protected path"},
 		{"/lib64", "is a protected path"},
-		{"/proc/1", "is inside the host system path '/proc'"},
+		{"/proc/1", "is inside the host system path \"/proc\""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.path, func(t *testing.T) {
 			t.Parallel()
-			want := "cannot use '" + tc.path + "' as the workspace: '" + tc.path + "' " + tc.want
+			want := "cannot use \"" + tc.path + "\" as the workspace: \"" + tc.path + "\" " + tc.want
 			err := CheckMounts(nil, tc.path, testProtectedPaths)
 			if err == nil || err.Error() != want {
 				t.Errorf("CheckMounts(%q) = %v, want %q", tc.path, err, want)
@@ -176,19 +176,19 @@ func TestCheckMountsErrorOrder(t *testing.T) {
 		protectedPaths []string
 		want           string
 	}{
-		{"protected before system", "/", []string{"/srv/x"}, "hides '/srv/x'"},
-		{"system before temp", "/", nil, "hides '/bin'"},
-		{"system order", "/var", nil, "hides '/var/lib'"},
-		{"inside protected before hidden temp", "/var/tmp", []string{"/var"}, "is inside '/var'"},
-		{"hidden before inside", "/home/u/x", []string{"/home", "/home/u/x/y"}, "hides '/home/u/x/y'"},
-		{"first inside", "/a/b/c", []string{"/a/b", "/a"}, "is inside '/a/b'"},
-		{"parent before equal in list order", "/a/b", []string{"/a/b/c", "/a/b"}, "hides '/a/b/c'"},
+		{"protected before system", "/", []string{"/srv/x"}, "hides \"/srv/x\""},
+		{"system before temp", "/", nil, "hides \"/bin\""},
+		{"system order", "/var", nil, "hides \"/var/lib\""},
+		{"inside protected before hidden temp", "/var/tmp", []string{"/var"}, "is inside \"/var\""},
+		{"hidden before inside", "/home/u/x", []string{"/home", "/home/u/x/y"}, "hides \"/home/u/x/y\""},
+		{"first inside", "/a/b/c", []string{"/a/b", "/a"}, "is inside \"/a/b\""},
+		{"parent before equal in list order", "/a/b", []string{"/a/b/c", "/a/b"}, "hides \"/a/b/c\""},
 		{"equal before parent in list order", "/a/b", []string{"/a/b", "/a/b/c"}, "is a protected path"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			want := "cannot use '" + tc.path + "' as the workspace: '" + tc.path + "' " + tc.want
+			want := "cannot use \"" + tc.path + "\" as the workspace: \"" + tc.path + "\" " + tc.want
 			err := CheckMounts(nil, tc.path, tc.protectedPaths)
 			if err == nil || err.Error() != want {
 				t.Errorf("CheckMounts(%q, %q) = %v, want %q", tc.path, tc.protectedPaths, err, want)
@@ -274,7 +274,7 @@ func TestCheckMountsRefusesWorkspaceDest(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := "cannot mount '" + m.HostPath + "' at '" + workspaceDir + "': the workspace is mounted there"
+			want := "cannot mount \"" + m.HostPath + "\" at \"" + workspaceDir + "\": the workspace is mounted there"
 			err = CheckMounts([]Mount{m}, workspaceDir, nil)
 			if err == nil || err.Error() != want {
 				t.Errorf("CheckMounts(%q) error = %v, want %q", spec, err, want)
@@ -307,21 +307,21 @@ func TestCheckMountsRefusesExplicitDest(t *testing.T) {
 	tests := []struct {
 		destPath, want string
 	}{
-		{"/usr", "'/usr' is a protected path"},
-		{"/usr/", "'/usr/' is a protected path"},
-		{"/", "'/' hides '/home/u/.gitconfig'"},
-		{"/var", "'/var' hides '/var/lib'"},
-		{"/home/u/.claude", "'/home/u/.claude' is a protected path"},
-		{"/home/u", "'/home/u' hides '/home/u/.gitconfig'"},
-		{"/home/u/.claude/x", "'/home/u/.claude/x' is inside '/home/u/.claude'"},
-		{"/home/u/.config/git/x", "'/home/u/.config/git/x' is inside '/home/u/.config/git'"},
-		{"/tmp", "'/tmp' is a protected path"},
+		{"/usr", "\"/usr\" is a protected path"},
+		{"/usr/", "\"/usr/\" is a protected path"},
+		{"/", "\"/\" hides \"/home/u/.gitconfig\""},
+		{"/var", "\"/var\" hides \"/var/lib\""},
+		{"/home/u/.claude", "\"/home/u/.claude\" is a protected path"},
+		{"/home/u", "\"/home/u\" hides \"/home/u/.gitconfig\""},
+		{"/home/u/.claude/x", "\"/home/u/.claude/x\" is inside \"/home/u/.claude\""},
+		{"/home/u/.config/git/x", "\"/home/u/.config/git/x\" is inside \"/home/u/.config/git\""},
+		{"/tmp", "\"/tmp\" is a protected path"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.destPath, func(t *testing.T) {
 			t.Parallel()
 			mounts := []Mount{{HostPath: "/data", ContainerPath: tc.destPath}}
-			want := "cannot mount '/data' at '" + tc.destPath + "': " + tc.want
+			want := "cannot mount \"/data\" at \"" + tc.destPath + "\": " + tc.want
 			if err := CheckMounts(mounts, "/work", testProtectedPaths); err == nil || err.Error() != want {
 				t.Errorf("CheckMounts(%q) error = %v, want %q", tc.destPath, err, want)
 			}
@@ -332,7 +332,7 @@ func TestCheckMountsRefusesExplicitDest(t *testing.T) {
 func TestCheckMountsRefusesSystemDest(t *testing.T) {
 	t.Parallel()
 	mounts := []Mount{{HostPath: "/data", ContainerPath: "/", Relabel: true}}
-	want := "cannot mount '/data' at '/': '/' hides '/bin'"
+	want := "cannot mount \"/data\" at \"/\": \"/\" hides \"/bin\""
 	if err := CheckMounts(mounts, "/work", nil); err == nil || err.Error() != want {
 		t.Errorf("CheckMounts error = %v, want %q", err, want)
 	}
@@ -348,32 +348,32 @@ func TestCheckMountsRefusesSystemSource(t *testing.T) {
 		{
 			"inside at own path",
 			Mount{HostPath: "/usr/lib/foo", ContainerPath: "/usr/lib/foo", Relabel: true},
-			"cannot mount '/usr/lib/foo': the source '/usr/lib/foo' is inside the host system path '/usr'",
+			"cannot mount \"/usr/lib/foo\": the source \"/usr/lib/foo\" is inside the host system path \"/usr\"",
 		},
 		{
 			"inside at DEST",
 			Mount{HostPath: "/usr/lib/foo", ContainerPath: "/data", Relabel: true},
-			"cannot mount '/usr/lib/foo' at '/data': the source '/usr/lib/foo' is inside the host system path '/usr'",
+			"cannot mount \"/usr/lib/foo\" at \"/data\": the source \"/usr/lib/foo\" is inside the host system path \"/usr\"",
 		},
 		{
 			"equal at DEST",
 			Mount{HostPath: "/etc", ContainerPath: "/mnt/etc", Relabel: true},
-			"cannot mount '/etc' at '/mnt/etc': the source '/etc' is a host system path",
+			"cannot mount \"/etc\" at \"/mnt/etc\": the source \"/etc\" is a host system path",
 		},
 		{
 			"root at DEST",
 			Mount{HostPath: "/", ContainerPath: "/mnt/root", Relabel: true},
-			"cannot mount '/' at '/mnt/root': the source '/' contains the host system path '/bin'",
+			"cannot mount \"/\" at \"/mnt/root\": the source \"/\" contains the host system path \"/bin\"",
 		},
 		{
 			"parent at DEST",
 			Mount{HostPath: "/var", ContainerPath: "/x", Relabel: true},
-			"cannot mount '/var' at '/x': the source '/var' contains the host system path '/var/lib'",
+			"cannot mount \"/var\" at \"/x\": the source \"/var\" contains the host system path \"/var/lib\"",
 		},
 		{
 			"config mount",
 			Mount{HostPath: "/var/lib/x", ContainerPath: "/x", Relabel: true, ConfigPath: "/work/curb.yaml"},
-			"/work/curb.yaml: cannot mount '/var/lib/x' at '/x': the source '/var/lib/x' is inside the host system path '/var/lib'",
+			"\"/work/curb.yaml\": cannot mount \"/var/lib/x\" at \"/x\": the source \"/var/lib/x\" is inside the host system path \"/var/lib\"",
 		},
 	}
 	for _, tc := range tests {
@@ -405,7 +405,7 @@ func TestCheckMountsParsedRootSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "cannot mount '/' at '/mnt/root': the source '/' contains the host system path '/bin'"
+	want := "cannot mount \"/\" at \"/mnt/root\": the source \"/\" contains the host system path \"/bin\""
 	if err := CheckMounts([]Mount{m}, "/work", nil); err == nil || err.Error() != want {
 		t.Errorf("CheckMounts error = %v, want %q", err, want)
 	}
@@ -431,7 +431,7 @@ func TestCheckMountsNamesHostPath(t *testing.T) {
 		{HostPath: "/data", ContainerPath: "/data/"},
 		{HostPath: "/etc", ContainerPath: "/etc"},
 	}
-	want := "cannot mount '/etc': '/etc' is a protected path"
+	want := "cannot mount \"/etc\": \"/etc\" is a protected path"
 	if err := CheckMounts(mounts, "/work", nil); err == nil || err.Error() != want {
 		t.Errorf("CheckMounts error = %v, want %q", err, want)
 	}
@@ -440,7 +440,7 @@ func TestCheckMountsNamesHostPath(t *testing.T) {
 func TestCheckMountsChecksWorkspaceLast(t *testing.T) {
 	t.Parallel()
 	mounts := []Mount{{HostPath: "/data", ContainerPath: "/data"}}
-	want := "cannot use '/home' as the workspace: '/home' hides '/home/dev/.gitconfig'"
+	want := "cannot use \"/home\" as the workspace: \"/home\" hides \"/home/dev/.gitconfig\""
 	if err := CheckMounts(mounts, "/home", []string{"/home/dev/.gitconfig"}); err == nil || err.Error() != want {
 		t.Errorf("CheckMounts error = %v, want %q", err, want)
 	}
@@ -456,22 +456,22 @@ func TestCheckMountsNamesConfigPath(t *testing.T) {
 		{
 			"config mount",
 			Mount{HostPath: "/etc", ContainerPath: "/etc", ConfigPath: "/home/u/.config/curb.yaml"},
-			"/home/u/.config/curb.yaml: cannot mount '/etc': '/etc' is a protected path",
+			"\"/home/u/.config/curb.yaml\": cannot mount \"/etc\": \"/etc\" is a protected path",
 		},
 		{
 			"config mount at DEST",
 			Mount{HostPath: "/data", ContainerPath: "/usr", ConfigPath: "/work/curb.yaml"},
-			"/work/curb.yaml: cannot mount '/data' at '/usr': '/usr' is a protected path",
+			"\"/work/curb.yaml\": cannot mount \"/data\" at \"/usr\": \"/usr\" is a protected path",
 		},
 		{
 			"config mount at workspace",
 			Mount{HostPath: "/data", ContainerPath: "/work", ConfigPath: "/work/curb.yaml"},
-			"/work/curb.yaml: cannot mount '/data' at '/work': the workspace is mounted there",
+			"\"/work/curb.yaml\": cannot mount \"/data\" at \"/work\": the workspace is mounted there",
 		},
 		{
 			"command-line mount",
 			Mount{HostPath: "/etc", ContainerPath: "/etc"},
-			"cannot mount '/etc': '/etc' is a protected path",
+			"cannot mount \"/etc\": \"/etc\" is a protected path",
 		},
 	}
 	for _, tc := range tests {
@@ -487,7 +487,7 @@ func TestCheckMountsNamesConfigPath(t *testing.T) {
 func TestCheckMountsNamesNoConfigPathForWorkspace(t *testing.T) {
 	t.Parallel()
 	mounts := []Mount{{HostPath: "/data", ContainerPath: "/data", ConfigPath: "/home/curb.yaml"}}
-	want := "cannot use '/home' as the workspace: '/home' hides '/home/dev/.gitconfig'"
+	want := "cannot use \"/home\" as the workspace: \"/home\" hides \"/home/dev/.gitconfig\""
 	if err := CheckMounts(mounts, "/home", []string{"/home/dev/.gitconfig"}); err == nil || err.Error() != want {
 		t.Errorf("CheckMounts error = %v, want %q", err, want)
 	}
@@ -507,7 +507,7 @@ func TestCheckMountsConflicts(t *testing.T) {
 				{HostPath: "/data", ContainerPath: "/data", ConfigPath: shared},
 				{HostPath: "/data", ContainerPath: "/data", RW: true, ConfigPath: local},
 			},
-			"/work/curb.local.yaml: cannot mount '/data' at '/data' as rw: '/work/curb.yaml' already mounts '/data' there as ro",
+			"\"/work/curb.local.yaml\": cannot mount \"/data\" at \"/data\" as rw: \"/work/curb.yaml\" already mounts \"/data\" there as ro",
 		},
 		{
 			"another source",
@@ -515,7 +515,7 @@ func TestCheckMountsConflicts(t *testing.T) {
 				{HostPath: "/a", ContainerPath: "/x", ConfigPath: shared},
 				{HostPath: "/b", ContainerPath: "/x/", ConfigPath: local},
 			},
-			"/work/curb.local.yaml: cannot mount '/b' at '/x/' as ro: '/work/curb.yaml' already mounts '/a' there as ro",
+			"\"/work/curb.local.yaml\": cannot mount \"/b\" at \"/x/\" as ro: \"/work/curb.yaml\" already mounts \"/a\" there as ro",
 		},
 		{
 			"command line after a file",
@@ -523,7 +523,7 @@ func TestCheckMountsConflicts(t *testing.T) {
 				{HostPath: "/a", ContainerPath: "/x", ConfigPath: shared},
 				{HostPath: "/b", ContainerPath: "/x"},
 			},
-			"cannot mount '/b' at '/x' as ro: '/work/curb.yaml' already mounts '/a' there as ro",
+			"cannot mount \"/b\" at \"/x\" as ro: \"/work/curb.yaml\" already mounts \"/a\" there as ro",
 		},
 		{
 			"command line twice",
@@ -531,7 +531,7 @@ func TestCheckMountsConflicts(t *testing.T) {
 				{HostPath: "/a", ContainerPath: "/x"},
 				{HostPath: "/b", ContainerPath: "/x"},
 			},
-			"cannot mount '/b' at '/x' as ro: the command line already mounts '/a' there as ro",
+			"cannot mount \"/b\" at \"/x\" as ro: the command line already mounts \"/a\" there as ro",
 		},
 		{
 			"equal mounts",
@@ -613,5 +613,44 @@ func TestRemoveDuplicates(t *testing.T) {
 	got := RemoveDuplicates([]Mount{a, b, repeatedA, c, b})
 	if want := []Mount{a, b, c}; !slices.Equal(got, want) {
 		t.Errorf("RemoveDuplicates = %+v, want %+v", got, want)
+	}
+}
+
+func TestCheckMountsErrorsEscapePaths(t *testing.T) {
+	t.Parallel()
+	const hostile = "\x1b[2J\nrun\u202e"
+	const escaped = `\x1b[2J\nrun\u202e`
+	tests := []struct {
+		name         string
+		workspaceDir string
+		mounts       []Mount
+		want         string
+	}{
+		{
+			"protected path", "/work", []Mount{{HostPath: "/" + hostile, ContainerPath: "/p/" + hostile, ConfigPath: "/c" + hostile}},
+			`"/c` + escaped + `": cannot mount "/` + escaped + `" at "/p/` + escaped + `": "/p/` + escaped + `" is inside "/p"`,
+		},
+		{
+			"system source", "/work", []Mount{{HostPath: "/usr/" + hostile, ContainerPath: "/x", Relabel: true}},
+			`cannot mount "/usr/` + escaped + `" at "/x": the source "/usr/` + escaped + `" is inside the host system path "/usr"`,
+		},
+		{
+			"conflict", "/work", []Mount{{HostPath: "/a" + hostile, ContainerPath: "/x" + hostile, ConfigPath: "/c" + hostile}, {HostPath: "/b", ContainerPath: "/x" + hostile}},
+			`cannot mount "/b" at "/x` + escaped + `" as ro: "/c` + escaped + `" already mounts "/a` + escaped + `" there as ro`,
+		},
+		{
+			"workspace destination", "/w" + hostile, []Mount{{HostPath: "/a", ContainerPath: "/w" + hostile}},
+			`cannot mount "/a" at "/w` + escaped + `": the workspace is mounted there`,
+		},
+		{
+			"workspace", "/usr/" + hostile, nil,
+			`cannot use "/usr/` + escaped + `" as the workspace: "/usr/` + escaped + `" is inside the host system path "/usr"`,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			checkErrorText(t, CheckMounts(tc.mounts, tc.workspaceDir, []string{"/p"}), tc.want)
+		})
 	}
 }

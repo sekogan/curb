@@ -1,10 +1,12 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -164,9 +166,9 @@ func TestReadFileErrors(t *testing.T) {
 		text string
 		want string
 	}{
-		{"unknown key", "base-image: x\nfoo: bar\n", ": line 2: unknown key 'foo'"},
-		{"old key", "# c\n\nBASE_IMAGE: x\n", ": line 3: unknown key 'BASE_IMAGE'"},
-		{"old mount key", "mount: /a\n", ": line 1: unknown key 'mount'"},
+		{"unknown key", "base-image: x\nfoo: bar\n", ": line 2: unknown key \"foo\""},
+		{"old key", "# c\n\nBASE_IMAGE: x\n", ": line 3: unknown key \"BASE_IMAGE\""},
+		{"old mount key", "mount: /a\n", ": line 1: unknown key \"mount\""},
 		{"key = value line", "base-image = x\n", ": line 1: the configuration must be a mapping of keys to values"},
 		{"list file", "- a\n", ": line 1: the configuration must be a mapping of keys to values"},
 		{"bad auto update", "auto-update: maybe\n", ": line 1: auto-update must be true or false"},
@@ -179,8 +181,8 @@ func TestReadFileErrors(t *testing.T) {
 		{"empty base image", "base-image: \"\"\n", ": line 1: base-image must not be empty"},
 		{"syntax", "mounts: [\n", ": line 1: did not find expected node content"},
 		{"duplicate key", "base-image: x\nbase-image: y\n", `: line 2: mapping key "base-image" already defined at line 1`},
-		{"bad mount spec", "base-image: x\nmounts: [a, 'a:b']\n", ": invalid mount spec 'a:b': 'b' is neither an absolute DEST nor ro/rw"},
-		{"missing mount source", "mounts: [missing]\n", ": mount source 'missing' does not exist"},
+		{"bad mount spec", "base-image: x\nmounts: [a, 'a:b']\n", ": invalid mount spec \"a:b\": \"b\" is neither an absolute DEST nor ro/rw"},
+		{"missing mount source", "mounts: [missing]\n", ": mount source \"missing\" does not exist"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -190,7 +192,7 @@ func TestReadFileErrors(t *testing.T) {
 			if err == nil {
 				t.Fatal("readFile succeeded, want error")
 			}
-			if want := configPath + tt.want; err.Error() != want {
+			if want := strconv.Quote(configPath) + tt.want; err.Error() != want {
 				t.Fatalf("error %q, want %q", err, want)
 			}
 			if !reflect.DeepEqual(c, Default()) {
@@ -204,11 +206,70 @@ func TestReadFileReportsEveryValueError(t *testing.T) {
 	t.Parallel()
 	c := Default()
 	configPath, err := newTestDirs(t).readText(t, &c, "foo: 1\nauto-update: maybe\nmounts: x\n")
-	want := configPath + ": line 1: unknown key 'foo'\n" +
-		configPath + ": line 2: auto-update must be true or false\n" +
-		configPath + ": line 3: mounts must be a list of strings"
+	quotedPath := strconv.Quote(configPath)
+	want := quotedPath + ": line 1: unknown key \"foo\"\n" +
+		quotedPath + ": line 2: auto-update must be true or false\n" +
+		quotedPath + ": line 3: mounts must be a list of strings"
 	if err == nil || err.Error() != want {
 		t.Fatalf("error %v, want %q", err, want)
+	}
+}
+
+func TestReadFileErrorsEscapeText(t *testing.T) {
+	t.Parallel()
+	const hostile = `\e[2J\nrun\u202e`
+	const escaped = `\x1b[2J\nrun\u202e`
+	d := newTestDirs(t)
+	makeDirs(t, d.workspaceDir, "a")
+	tests := []struct {
+		name, text string
+		want       []string
+	}{
+		{"unknown key", `"` + hostile + `": 1`, []string{`line 1: unknown key "` + escaped + `"`}},
+		{"unknown keys", `"` + hostile + `": 1` + "\nother: 1", []string{`line 1: unknown key "` + escaped + `"`, `line 2: unknown key "other"`}},
+		{"duplicate key", `{"` + hostile + `": 1, "` + hostile + `": 2}`, []string{`line 1: mapping key "` + escaped + `" already defined at line 1`}},
+		{"text instead of a mapping", `"` + hostile + `"`, []string{"line 1: the configuration must be a mapping of keys to values"}},
+		{"mount spec", `mounts: ["a:` + hostile + `"]`, []string{`invalid mount spec "a:` + escaped + `": "` + escaped + `" is neither an absolute DEST nor ro/rw`}},
+		{"two destinations", `mounts: ["a:/x:/` + hostile + `"]`, []string{`invalid mount spec "a:/x:/` + escaped + `": more than one destination`}},
+		{"two modes", `mounts: ["a:/` + hostile + `:ro:rw"]`, []string{`invalid mount spec "a:/` + escaped + `:ro:rw": more than one mode`}},
+		{"empty source", `mounts: [":/` + hostile + `"]`, []string{`invalid mount spec ":/` + escaped + `": empty source`}},
+		{"missing source", `mounts: ["` + hostile + `"]`, []string{`mount source "` + escaped + `" does not exist`}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			c := Default()
+			configPath, err := d.readText(t, &c, tt.text)
+			var lines []string
+			for _, line := range tt.want {
+				lines = append(lines, strconv.Quote(configPath)+": "+line)
+			}
+			if want := strings.Join(lines, "\n"); err == nil || err.Error() != want {
+				t.Errorf("error %q, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestParserErrorIsEscaped(t *testing.T) {
+	t.Parallel()
+	got := yamlError("/a\x1b", errors.New("yaml: bad \"\x1b[2J\n\u202e\"")).Error()
+	if want := `"/a\x1b": bad "\x1b[2J\n\u202e"`; got != want {
+		t.Errorf("yamlError = %q, want %q", got, want)
+	}
+}
+
+func TestFileErrorsQuoteThePath(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "a\x1b[2J\nb")
+	makeDirs(t, dir, FileName)
+	configPath := filepath.Join(dir, FileName)
+	c := Default()
+	if err, want := c.readFile(configPath, "/home/user", "/work"), "read "+strconv.Quote(configPath)+": is a directory"; err == nil || err.Error() != want {
+		t.Errorf("readFile error = %q, want %q", err, want)
+	}
+	if _, err := CreateWorkspaceConfig(dir, "x"); err == nil || err.Error() != "open "+strconv.Quote(configPath)+": file exists" {
+		t.Errorf("CreateWorkspaceConfig error = %q, want the quoted path", err)
 	}
 }
 
@@ -352,7 +413,7 @@ func TestReadLocalConfigError(t *testing.T) {
 	localConfigPath := filepath.Join(d.workspaceDir, LocalFileName)
 	writeFile(t, localConfigPath, "mounts: [missing]\n")
 	_, err := Read(d.hostHomeDir, d.workspaceDir)
-	if want := localConfigPath + ": mount source 'missing' does not exist"; err == nil || err.Error() != want {
+	if want := strconv.Quote(localConfigPath) + ": mount source \"missing\" does not exist"; err == nil || err.Error() != want {
 		t.Errorf("error %v, want %q", err, want)
 	}
 }
@@ -378,7 +439,7 @@ func TestReadErrors(t *testing.T) {
 			configPath := strings.NewReplacer("{home}", d.hostHomeDir, "{workspace}", d.workspaceDir).Replace(configPathTemplate)
 			writeFile(t, configPath, "mounts: [missing]\n")
 			_, err := Read(d.hostHomeDir, d.workspaceDir)
-			if want := configPath + ": mount source 'missing' does not exist"; err == nil || err.Error() != want {
+			if want := strconv.Quote(configPath) + ": mount source \"missing\" does not exist"; err == nil || err.Error() != want {
 				t.Errorf("error %v, want %q", err, want)
 			}
 		})
@@ -508,7 +569,7 @@ func TestCreateWorkspaceConfigKeepsExistingFile(t *testing.T) {
 	configPath := filepath.Join(workspaceDir, FileName)
 	writeFile(t, configPath, "old")
 	_, err := CreateWorkspaceConfig(workspaceDir, "x")
-	if want := "open " + configPath + ": file exists"; err == nil || err.Error() != want {
+	if want := "open " + strconv.Quote(configPath) + ": file exists"; err == nil || err.Error() != want {
 		t.Errorf("CreateWorkspaceConfig error = %v, want %q", err, want)
 	}
 	if data, err := os.ReadFile(configPath); err != nil || string(data) != "old" {

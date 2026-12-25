@@ -36,7 +36,7 @@ type passedFile struct {
 func findRoute(path string) (route, error) {
 	r, err := walkRoute(path)
 	if err != nil {
-		return route{}, fmt.Errorf("cannot follow the path %q: %w", path, err)
+		return route{}, fmt.Errorf("cannot follow the path %q: %w", path, withoutPath(err))
 	}
 	return r, nil
 }
@@ -83,6 +83,14 @@ func walkRoute(path string) (route, error) {
 	}
 	r.physicalPath = currentPath
 	return r, nil
+}
+
+// withoutPath returns the cause of an error of the os package. The text of such an error holds the raw path.
+func withoutPath(err error) error {
+	if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
+		return pathErr.Err
+	}
+	return err
 }
 
 func splitPath(path string) []string {

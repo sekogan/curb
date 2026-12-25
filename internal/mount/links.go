@@ -165,7 +165,7 @@ func resolvePath(path string, linkDirs []string) (string, error) {
 func isOneOf(dir string, dirs []string) (bool, error) {
 	info, err := os.Stat(dir)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("cannot check %q: %w", dir, withoutPath(err))
 	}
 	for _, d := range dirs {
 		other, err := os.Stat(d)
@@ -173,7 +173,7 @@ func isOneOf(dir string, dirs []string) (bool, error) {
 			continue
 		}
 		if err != nil {
-			return false, err
+			return false, fmt.Errorf("cannot check %q: %w", d, withoutPath(err))
 		}
 		if os.SameFile(info, other) {
 			return true, nil

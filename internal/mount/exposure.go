@@ -54,7 +54,7 @@ func checkExposesNone(hostPath string, routes []route, use string) error {
 		return nil
 	}
 	if err != nil {
-		return err
+		return withoutPath(err)
 	}
 	for _, r := range routes {
 		for _, file := range r.files {

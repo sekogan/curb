@@ -2,6 +2,7 @@ package mount
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"syscall"
@@ -75,4 +76,14 @@ func TestResolvePath(t *testing.T) {
 	if _, err := resolvePath(filepath.Join(homeDir, "app", "loop"), linkDirs); !errors.Is(err, syscall.ELOOP) {
 		t.Errorf("resolvePath of a link loop = %v, want %v", err, syscall.ELOOP)
 	}
+}
+
+func TestPathErrorsAreEscaped(t *testing.T) {
+	t.Parallel()
+	dir := physicalTempDir(t)
+	writeFile(t, filepath.Join(dir, "a\x1b\nb"))
+	symlink(t, "a\x1b\nb/c", filepath.Join(dir, "link"))
+	path := filepath.Join(dir, "link")
+	_, err := resolvePath(path, []string{dir})
+	checkErrorText(t, err, fmt.Sprintf("cannot follow the path %q: not a directory", path))
 }

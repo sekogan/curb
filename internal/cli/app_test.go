@@ -342,62 +342,62 @@ func TestToolCommandErrorOrder(t *testing.T) {
 			"flag mount specs before files",
 			"bogus: 1\n", "bogus: 2\n",
 			[]string{"-m", "a:b", "-C", "/"},
-			"invalid mount spec 'a:b': 'b' is neither an absolute DEST nor ro/rw",
+			"invalid mount spec \"a:b\": \"b\" is neither an absolute DEST nor ro/rw",
 		},
 		{
 			"user file before workspace file",
 			"bogus: 1\n", "bogus: 2\n",
 			nil,
-			"{home}/.config/curb.yaml: line 1: unknown key 'bogus'",
+			"\"{home}/.config/curb.yaml\": line 1: unknown key \"bogus\"",
 		},
 		{
 			"workspace file before mount checks",
 			"mounts: [/etc]\n", "bogus: 2\nauto-update: maybe\n",
 			nil,
-			"{workspace}/curb.yaml: line 1: unknown key 'bogus'\n" +
-				"{workspace}/curb.yaml: line 2: auto-update must be true or false",
+			"\"{workspace}/curb.yaml\": line 1: unknown key \"bogus\"\n" +
+				"\"{workspace}/curb.yaml\": line 2: auto-update must be true or false",
 		},
 		{
 			"value errors before mount specs of a file",
 			"", "auto-update: maybe\nmounts: [c:d]\n",
 			nil,
-			"{workspace}/curb.yaml: line 1: auto-update must be true or false",
+			"\"{workspace}/curb.yaml\": line 1: auto-update must be true or false",
 		},
 		{
 			"mount spec of a file",
 			"", "mounts: [c:d]\n",
 			nil,
-			"{workspace}/curb.yaml: invalid mount spec 'c:d': 'd' is neither an absolute DEST nor ro/rw",
+			"\"{workspace}/curb.yaml\": invalid mount spec \"c:d\": \"d\" is neither an absolute DEST nor ro/rw",
 		},
 		{
 			"user file mounts before flag mounts",
 			"mounts: [/etc]\n", "",
 			[]string{"-m", "/usr"},
-			"{home}/.config/curb.yaml: cannot mount '/etc': '/etc' is a protected path",
+			"\"{home}/.config/curb.yaml\": cannot mount \"/etc\": \"/etc\" is a protected path",
 		},
 		{
 			"workspace file mounts before flag mounts",
 			"", "mounts: [/etc]\n",
 			[]string{"-m", "/usr"},
-			"{workspace}/curb.yaml: cannot mount '/etc': '/etc' is a protected path",
+			"\"{workspace}/curb.yaml\": cannot mount \"/etc\": \"/etc\" is a protected path",
 		},
 		{
 			"flag mount after file mounts",
 			"mounts: [~/.config]\n", "",
 			[]string{"-m", "/usr"},
-			"cannot mount '/usr': '/usr' is a protected path",
+			"cannot mount \"/usr\": \"/usr\" is a protected path",
 		},
 		{
 			"default DEST before workspace",
 			"", "",
 			[]string{"-m", "/etc", "-C", "/"},
-			"cannot mount '/etc': '/etc' is a protected path",
+			"cannot mount \"/etc\": \"/etc\" is a protected path",
 		},
 		{
 			"workspace",
 			"", "",
 			[]string{"-C", "/"},
-			"cannot use '/' as the workspace: '/' hides '/home/dev/.gitconfig'",
+			"cannot use \"/\" as the workspace: \"/\" hides \"/home/dev/.gitconfig\"",
 		},
 	}
 	for _, tt := range tests {
@@ -631,9 +631,20 @@ func TestMergedOptionsFromCommandLine(t *testing.T) {
 func TestRunPrintsMountErrorOnOneLine(t *testing.T) {
 	t.Parallel()
 	got := runInDir(t, t.TempDir(), "claude", "-m", "/etc:rw")
-	want := runResult{1, "", "curb: cannot mount '/etc': '/etc' is a protected path\n"}
+	want := runResult{1, "", "curb: cannot mount \"/etc\": \"/etc\" is a protected path\n"}
 	if got != want {
 		t.Errorf("run = %+v, want %+v", got, want)
+	}
+}
+
+func TestRunEscapesTextOfAWorkspaceFile(t *testing.T) {
+	t.Parallel()
+	d := newTestDirs(t, "", `mounts: ["x:\e[2J\nrun this"]`+"\n")
+	a := d.app(t)
+	code := a.run([]string{"claude"})
+	want := d.expandDirs(`curb: "{workspace}/curb.yaml": invalid mount spec "x:\x1b[2J\nrun this": "\x1b[2J\nrun this" is neither an absolute DEST nor ro/rw` + "\n")
+	if got := a.stderr.(*syncBuffer).String(); code != 1 || got != want {
+		t.Errorf("run = %d with stderr %q, want 1 with %q", code, got, want)
 	}
 }
 
@@ -796,7 +807,7 @@ func TestToolCommandChecksPodmanAfterMounts(t *testing.T) {
 	t.Parallel()
 	d := newTestDirs(t, "", "")
 	a := d.app(t)
-	want := "cannot mount '/etc': '/etc' is a protected path"
+	want := "cannot mount \"/etc\": \"/etc\" is a protected path"
 	if err := a.runCommand([]string{"claude", "-m", "/etc"}); err == nil || err.Error() != want {
 		t.Errorf("tool command with a bad mount and no podman error = %v, want %q", err, want)
 	}
@@ -868,7 +879,7 @@ func TestToolCommandProtectsToolHomePaths(t *testing.T) {
 	a := d.app(t)
 	a.registry = registry
 	err = a.runCommand([]string{"demo", "-m", "data", "--no-run"})
-	want := "cannot mount '" + dataDir + "': '" + dataDir + "' is a protected path"
+	want := "cannot mount \"" + dataDir + "\": \"" + dataDir + "\" is a protected path"
 	if err == nil || err.Error() != want {
 		t.Errorf("runCommand(demo) error = %v, want %q", err, want)
 	}
