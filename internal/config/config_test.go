@@ -255,6 +255,85 @@ func TestReadWorkspaceConfigWins(t *testing.T) {
 	}
 }
 
+func TestReadLocalConfig(t *testing.T) {
+	t.Parallel()
+	const userText = "base-image: user:1\nmounts: [u]\n"
+	const workspaceText = "base-image: workspace:1\nauto-update: false\nmounts: [w]\n"
+	configDirFile := filepath.Join(".config", FileName)
+	configDirLocalFile := filepath.Join(".config", LocalFileName)
+	tests := []struct {
+		name           string
+		workspaceFiles map[string]string
+		wantBaseImage  string
+		wantAutoUpdate bool
+		wantSpecs      []string
+	}{
+		{
+			"overrides the workspace file",
+			map[string]string{FileName: workspaceText, LocalFileName: "base-image: local:1\nauto-update: true\nmounts: [l]\n"},
+			"local:1", true, []string{"u", "w", "l"},
+		},
+		{
+			"keeps values that it does not set",
+			map[string]string{FileName: workspaceText, LocalFileName: "mounts: [l]\n"},
+			"workspace:1", false, []string{"u", "w", "l"},
+		},
+		{
+			"next to the file in .config",
+			map[string]string{configDirFile: workspaceText, configDirLocalFile: "base-image: local:1\nmounts: [l]\n"},
+			"local:1", false, []string{"u", "w", "l"},
+		},
+		{
+			"not next to the workspace file",
+			map[string]string{FileName: workspaceText, configDirLocalFile: "base-image: local:1\n"},
+			"workspace:1", false, []string{"u", "w"},
+		},
+		{
+			"not next to the file in .config",
+			map[string]string{configDirFile: workspaceText, LocalFileName: "base-image: local:1\n"},
+			"workspace:1", false, []string{"u", "w"},
+		},
+		{
+			"without a workspace file",
+			map[string]string{LocalFileName: "base-image: local:1\n", configDirLocalFile: "base-image: local:2\n"},
+			"user:1", true, []string{"u"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			d := newTestDirs(t)
+			makeDirs(t, d.workspaceDir, "u", "w", "l")
+			writeFile(t, filepath.Join(d.hostHomeDir, ".config", FileName), userText)
+			for relPath, text := range tt.workspaceFiles {
+				writeFile(t, filepath.Join(d.workspaceDir, relPath), text)
+			}
+			c, err := Read(d.hostHomeDir, d.workspaceDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.BaseImage != tt.wantBaseImage || c.AutoUpdate != tt.wantAutoUpdate {
+				t.Errorf("got %+v, want base image %q and auto update %v", c, tt.wantBaseImage, tt.wantAutoUpdate)
+			}
+			if got := mountSpecs(c, d.workspaceDir); !slices.Equal(got, tt.wantSpecs) {
+				t.Errorf("mount specs %q, want %q", got, tt.wantSpecs)
+			}
+		})
+	}
+}
+
+func TestReadLocalConfigError(t *testing.T) {
+	t.Parallel()
+	d := newTestDirs(t)
+	writeFile(t, filepath.Join(d.workspaceDir, FileName), "")
+	localConfigPath := filepath.Join(d.workspaceDir, LocalFileName)
+	writeFile(t, localConfigPath, "mounts: [missing]\n")
+	_, err := Read(d.hostHomeDir, d.workspaceDir)
+	if want := localConfigPath + ": mount source 'missing' does not exist"; err == nil || err.Error() != want {
+		t.Errorf("error %v, want %q", err, want)
+	}
+}
+
 func TestReadMissingFiles(t *testing.T) {
 	t.Parallel()
 	d := newTestDirs(t)

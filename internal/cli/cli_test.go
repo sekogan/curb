@@ -237,6 +237,7 @@ func TestUsageListsRegisteredTools(t *testing.T) {
 		"(default: node:lts-slim)",
 		"~/.config/curb.yaml",
 		"If the workspace has no curb.yaml, .config/curb.yaml",
+		"Then curb.local.yaml is read from the directory of the\nworkspace file.",
 		"The files are YAML with the keys base-image, auto-update",
 		"The mounts of all files add up.",
 		"relabelled for SELinux",

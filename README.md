@@ -39,6 +39,7 @@ podman kill --signal CONT <container>
 - **Isolation.** The tool runs in a container. It can access only the current directory and its config. It sees nothing else on the host.
 - **Custom base images.** Build any tool on top of a Debian/Ubuntu or RHEL/Fedora/UBI image. Then the container has the exact toolchain your project needs.
 - **Per-project configuration.** Commit a `curb.yaml` (written by `curb init`) or `.config/curb.yaml` to pin the base image for a project. If both exist, `curb.yaml` wins.
+- **Local configuration.** Put your own settings for a project into `curb.local.yaml` next to its configuration file. Do not commit it.
 - **Extra mounts.** Mount more host directories into the container. They are read-only by default. Use `-m/--mount` or the `mounts` list in `curb.yaml`. A mount goes to the host path of its source unless `SRC:DEST` names another path. A mount must not hide a system directory of the container or a path that curb mounts itself. It must not lie inside a path that curb mounts itself. Its source must not be a host system directory, contain one or lie inside one.
 - **SELinux-aware.** Volume mounts are labelled correctly for SELinux hosts (Fedora, RHEL).
 
@@ -47,13 +48,17 @@ podman kill --signal CONT <container>
 
 ## Configuration
 
-curb reads `~/.config/curb.yaml` first. Then it reads `curb.yaml` in the workspace. If the workspace has no `curb.yaml`, curb reads `.config/curb.yaml` there instead. Each file is optional. Options on the command line take precedence over both files. curb never reads the `curb.conf` files of the bash curb. Convert a `curb.conf` to `curb.yaml` by hand.
+curb reads `~/.config/curb.yaml` first. Then it reads `curb.yaml` in the workspace. If the workspace has no `curb.yaml`, curb reads `.config/curb.yaml` there instead. Last it reads `curb.local.yaml` from the directory of the workspace file. Each file is optional. curb ignores `curb.local.yaml` if the workspace has no configuration file.
+
+A later file takes precedence over an earlier one. The mounts of all files add up. Options on the command line take precedence over all files. curb never reads the `curb.conf` files of the bash curb. Convert a `curb.conf` to `curb.yaml` by hand.
 
 `curb init` writes a new `curb.yaml` with comments in the current directory. To create the user file, run it in `~/.config`:
 
 ```sh
 cd ~/.config && curb init
 ```
+
+`curb.local.yaml` is for settings that you do not share with the project. Add it to `.gitignore`.
 
 A file is YAML. Lines that start with `#` are comments. An empty file is valid. An unknown key is an error. The keys are:
 

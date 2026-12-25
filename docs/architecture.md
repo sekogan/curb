@@ -7,7 +7,7 @@ curb starts an AI coding tool in a podman container. The tools are claude and co
 - A developer runs curb on a Linux host in a project directory. curb supports only Linux, because rootless podman runs only there.
 - curb drives podman through its CLI. Podman builds the images, pulls base images and runs the container.
 - curb asks each tool vendor over HTTPS for the latest tool version.
-- curb reads a user configuration file and a workspace configuration file.
+- curb reads a user configuration file, a workspace configuration file and a local configuration file. The local file holds the settings of one developer for the workspace.
 
 ## Packages
 

@@ -250,7 +250,7 @@ func parseRebuildLevel(name string) (imagebuilder.RebuildLevel, error) {
 
 // writeUsage writes the usage text with the tool names of registry to w.
 func writeUsage(w io.Writer, registry *tool.Registry) {
-	fmt.Fprintf(w, usageFormat, strings.Join(registry.Names(), ", "), config.FileName, config.Default().BaseImage)
+	fmt.Fprintf(w, usageFormat, strings.Join(registry.Names(), ", "), config.FileName, config.Default().BaseImage, config.LocalFileName)
 }
 
 const usageFormat = `Usage: curb TOOL [OPTIONS] [-- TOOL_ARGS...]
@@ -276,9 +276,11 @@ Commands:
 
 Configuration is read from ~/.config/%[2]s, then from %[2]s in the
 workspace directory. If the workspace has no %[2]s, .config/%[2]s
-there is read instead. The files are YAML with the keys base-image, auto-update
-and mounts. The mounts of all files add up. Options take precedence over both
-files.
+there is read instead. Then %[4]s is read from the directory of the
+workspace file. It is ignored if there is no workspace file. Later files take
+precedence over earlier ones.
+The files are YAML with the keys base-image, auto-update and mounts.
+The mounts of all files add up. Options take precedence over all files.
 
 Options:
   -C, --directory DIR        Use DIR as the workspace. A relative DIR is
