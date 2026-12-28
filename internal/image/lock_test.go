@@ -18,8 +18,8 @@ func TestLockFileInMissingDir(t *testing.T) {
 		lock         func() (*HeldLock, error)
 		lockFileName string
 	}{
-		{c.TryLock, "curb2-common-uid-1000-node-lts-slim.lock"},
-		{ti.TryLock, "curb2-x-uid-1000-node-lts-slim.lock"},
+		{c.TryLock, "curb2-common-uid-1000-node-lts-slim-wsbaampr7y5iau2p.lock"},
+		{ti.TryLock, "curb2-x-uid-1000-node-lts-slim-wsbaampr7y5iau2p.lock"},
 	} {
 		l, err := tt.lock()
 		if err != nil {

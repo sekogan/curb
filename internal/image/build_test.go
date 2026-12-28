@@ -3,7 +3,9 @@ package image
 import (
 	"context"
 	"errors"
+	"math"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -18,9 +20,9 @@ func TestImageNames(t *testing.T) {
 		common    string
 		toolImage string
 	}{
-		{"node:lts-slim", 1000, "curb2-common:uid-1000-node-lts-slim", "curb2-x:uid-1000-node-lts-slim"},
-		{"myrepo/dev:1.0", 501, "curb2-common:uid-501-myrepo-dev-1-0", "curb2-x:uid-501-myrepo-dev-1-0"},
-		{"_fedora:40_", 0, "curb2-common:uid-0-fedora-40", "curb2-x:uid-0-fedora-40"},
+		{"node:lts-slim", 1000, "curb2-common:uid-1000-node-lts-slim.wsbaampr7y5iau2p", "curb2-x:uid-1000-node-lts-slim.wsbaampr7y5iau2p"},
+		{"myrepo/dev:1.0", 501, "curb2-common:uid-501-myrepo-dev-1-0.3eozsztsy34snsyq", "curb2-x:uid-501-myrepo-dev-1-0.3eozsztsy34snsyq"},
+		{"_fedora:40_", 0, "curb2-common:uid-0-fedora-40.nxzqq6eycssppg4h", "curb2-x:uid-0-fedora-40.nxzqq6eycssppg4h"},
 	}
 	for _, tt := range tests {
 		c := NewCommonBaseImage(newFakeEngine(), "/locks", tt.base, "alice", tt.uid, 100)
@@ -34,6 +36,62 @@ func TestImageNames(t *testing.T) {
 	}
 }
 
+func TestEachBaseGetsItsOwnImagesAndLocks(t *testing.T) {
+	t.Parallel()
+	longBase := "registry.example.com/" + strings.Repeat("a", 200)
+	groups := [][]string{
+		{"ghcr.io/myorg/dev:latest", "ghcr.io/myorg-dev/latest", "ghcr.io-myorg.dev/latest", "ghcr.io/myorg-dev:latest"},
+		{longBase + "b", longBase + "c"},
+		{"", ":", "::"},
+	}
+	for _, bases := range groups {
+		baseOf := map[string]string{}
+		lockDir := t.TempDir()
+		for _, base := range bases {
+			c := NewCommonBaseImage(newFakeEngine(), lockDir, base, "alice", 1000, 1000)
+			for _, i := range []image{c.image, NewToolImage(c, "x", "").image} {
+				lockFile, err := i.openLockFile()
+				if err != nil {
+					t.Fatal(err)
+				}
+				lockFile.Close()
+				for _, name := range []string{i.Name(), lockFile.Name()} {
+					if other, ok := baseOf[name]; ok {
+						t.Errorf("%q and %q share the name %s", base, other, name)
+					}
+					baseOf[name] = base
+				}
+			}
+		}
+	}
+}
+
+func TestTagIsValidForEveryBase(t *testing.T) {
+	t.Parallel()
+	validTag := regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+	bases := []string{
+		"", ":::", "ünï", "node:lts-slim",
+		strings.Repeat("a", 59) + "/b",
+		strings.Repeat("a", 5000),
+		strings.Repeat("a/", 5000),
+		"registry.example.com:5000/" + strings.Repeat("team/", 40) + "dev@sha256:" + strings.Repeat("0123456789abcdef", 4),
+	}
+	for _, base := range bases {
+		if tag := imageTag(math.MaxUint32, base); !validTag.MatchString(tag) {
+			t.Errorf("tag of %.80q = %q, want a valid tag of at most 128 characters", base, tag)
+		}
+	}
+}
+
+func TestTagHoldsOneDotForEveryBase(t *testing.T) {
+	t.Parallel()
+	for _, base := range []string{"", "node:lts-slim", "a.b.c/d:1.2.3"} {
+		if tag := imageTag(1000, base); strings.Count(tag, ".") != 1 {
+			t.Errorf("tag of %q = %q, want one dot", base, tag)
+		}
+	}
+}
+
 func TestCommonBuild(t *testing.T) {
 	t.Parallel()
 	for _, flags := range []struct{ noCache, pull bool }{{false, false}, {true, false}, {true, true}} {
@@ -43,7 +101,7 @@ func TestCommonBuild(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := []podman.BuildOptions{{
-			Tag:        "curb2-common:uid-1000-node-lts-slim",
+			Tag:        "curb2-common:uid-1000-node-lts-slim.wsbaampr7y5iau2p",
 			Dockerfile: commonDockerfile,
 			Args: []string{
 				"BASE_IMAGE=node:lts-slim",
@@ -76,10 +134,10 @@ func TestToolBuild(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := []podman.BuildOptions{{
-			Tag:        "curb2-x:uid-1000-node-lts-slim",
+			Tag:        "curb2-x:uid-1000-node-lts-slim.wsbaampr7y5iau2p",
 			Dockerfile: "FROM scratch\n",
 			Args: []string{
-				"COMMON_IMAGE=curb2-common:uid-1000-node-lts-slim",
+				"COMMON_IMAGE=curb2-common:uid-1000-node-lts-slim.wsbaampr7y5iau2p",
 				"USER_NAME=alice",
 				"TOOL_VERSION=" + tt.version,
 			},

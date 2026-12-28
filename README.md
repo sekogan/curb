@@ -170,6 +170,23 @@ the wait in the morning:
 0 3 * * * ~/.local/bin/curb claude -C ~/projects/myapp --no-run
 ```
 
+### Images of an older curb
+
+curb 2 up to version 2.2.0 used other image names. After the upgrade curb builds
+each image once more. This installs the latest release of the agent, also with
+`auto-update: false`. curb does not use the old images and does not delete them.
+
+This command lists the old images:
+
+```sh
+podman images --filter label=curb2.managed=true --format '{{.Repository}}:{{.Tag}}' |
+  grep -E '^localhost/curb2-(common|claude|copilot):uid-[0-9]+-[A-Za-z0-9-]*$'
+```
+
+It leaves out the images of the new curb and your own images. To delete the old
+images, add `| xargs -r podman rmi` to the command. podman keeps an image that a
+container still uses.
+
 ## License
 
 This project is under the [MIT License](LICENSE).

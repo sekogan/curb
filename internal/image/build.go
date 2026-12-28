@@ -20,9 +20,13 @@ type CommonBaseImage struct {
 }
 
 // NewCommonBaseImage returns the common image of a base image and a host user.
-// Its name is curb2-common:uid-UID-SLUG. SLUG is the base with each run of
-// characters outside a-z A-Z 0-9 replaced by one "-" and no "-" at either end.
-// For example uid 1000 and node:lts-slim give curb2-common:uid-1000-node-lts-slim.
+// Its name is curb2-common:uid-UID-SLUG.HASH. SLUG is the base with each run of
+// characters outside a-z A-Z 0-9 replaced by one "-". A "-" at either end is
+// removed. Then SLUG is cut to 60 characters. So a cut SLUG can end with "-".
+// SLUG only helps a reader.
+// HASH is the first 80 bits of the SHA-256 of the full base in lowercase base32. It identifies the base.
+// For example uid 1000 and node:lts-slim give
+// curb2-common:uid-1000-node-lts-slim.wsbaampr7y5iau2p.
 func NewCommonBaseImage(e Engine, lockDir, base, user string, uid, gid int) CommonBaseImage {
 	return CommonBaseImage{
 		image: image{
@@ -69,8 +73,9 @@ type ToolImage struct {
 }
 
 // NewToolImage returns the image of the named tool with dockerfile on common.
-// Its name is curb2-TOOL:uid-UID-SLUG with the uid and slug of common.
-// For example tool x gives curb2-x:uid-1000-node-lts-slim.
+// Its name is curb2-TOOL:uid-UID-SLUG.HASH with the tag of common.
+// For example tool x gives
+// curb2-x:uid-1000-node-lts-slim.wsbaampr7y5iau2p.
 //
 // A tool Dockerfile gets three build arguments. They are COMMON_IMAGE and
 // USER_NAME and TOOL_VERSION. These are curb names, not tool names. The

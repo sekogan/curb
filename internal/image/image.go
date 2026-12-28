@@ -4,6 +4,7 @@ package image
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base32"
 	"encoding/hex"
 	"strconv"
 	"strings"
@@ -16,6 +17,11 @@ const (
 	versionLabel    = "curb2.version"
 	dockerfileLabel = "curb2.dockerfile"
 	commonIDLabel   = "curb2.common-id"
+)
+
+const (
+	maxTagSlugLength = 60
+	tagHashBytes     = 10
 )
 
 // Engine is the part of podman that the images use.
@@ -57,14 +63,26 @@ func (i image) PruneUntagged(ctx context.Context) error {
 	return i.engine.PruneImages(ctx, managedLabel)
 }
 
+// imageTag returns the tag of the images of the user uid on base.
+// Two different bases never share a tag. The tag is valid for podman for every base.
+func imageTag(uid int, base string) string {
+	return "uid-" + strconv.Itoa(uid) + "-" + shortSlug(base) + "." + baseHash(base)
+}
+
+func shortSlug(base string) string {
+	s := slug(base)
+	return s[:min(len(s), maxTagSlugLength)]
+}
+
+func baseHash(base string) string {
+	hash := sha256.Sum256([]byte(base))
+	return strings.ToLower(base32.StdEncoding.EncodeToString(hash[:tagHashBytes]))
+}
+
 // dockerfileHash returns the SHA-256 of the text of a Dockerfile in hex.
 func dockerfileHash(dockerfile string) string {
 	hash := sha256.Sum256([]byte(dockerfile))
 	return hex.EncodeToString(hash[:])
-}
-
-func imageTag(uid int, base string) string {
-	return "uid-" + strconv.Itoa(uid) + "-" + slug(base)
 }
 
 func slug(s string) string {

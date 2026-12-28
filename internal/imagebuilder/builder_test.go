@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	testCommonImage = "curb2-common:uid-1000-node-lts-slim"
-	testToolImage   = "curb2-demo:uid-1000-node-lts-slim"
+	testCommonImage = "curb2-common:uid-1000-node-lts-slim.wsbaampr7y5iau2p"
+	testToolImage   = "curb2-demo:uid-1000-node-lts-slim.wsbaampr7y5iau2p"
 )
 
 type fakeBuild struct {
@@ -862,10 +862,10 @@ func TestNew(t *testing.T) {
 		AutoUpdate:   true,
 		Log:          logger,
 	})
-	if got, want := b.commonImage.Name(), "curb2-common:uid-1000-fedora-41"; got != want {
+	if got, want := b.commonImage.Name(), "curb2-common:uid-1000-fedora-41.2fnkrdqba4vmir5o"; got != want {
 		t.Errorf("common image = %q, want %q", got, want)
 	}
-	if got, want := b.ToolImageName(), "curb2-demo:uid-1000-fedora-41"; got != want {
+	if got, want := b.ToolImageName(), "curb2-demo:uid-1000-fedora-41.2fnkrdqba4vmir5o"; got != want {
 		t.Errorf("tool image = %q, want %q", got, want)
 	}
 	if b.tool != latest || b.rebuildLevel != RebuildCommon || !b.autoUpdate || b.log != logger {
