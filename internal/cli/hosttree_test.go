@@ -45,7 +45,10 @@ func (h hostTree) add(t *testing.T, entry string) {
 // swap replaces the file or directory at relPath with a link to target.
 func (h hostTree) swap(t *testing.T, relPath, target string) {
 	t.Helper()
-	replaceTestPath(t, h.expand(target), h.path(relPath))
+	if err := os.RemoveAll(h.path(relPath)); err != nil {
+		t.Fatal(err)
+	}
+	linkTestPath(t, h.expand(target), h.path(relPath))
 }
 
 func (h hostTree) path(relPath string) string { return filepath.Join(h.rootDir, relPath) }
@@ -70,12 +73,4 @@ func (h hostTree) start(t *testing.T, args ...string) startResult {
 // logged returns text with {root} expanded as curb prints it.
 func (h hostTree) logged(text string) string {
 	return "curb: " + strings.ReplaceAll(h.expand(text), "\n", "\ncurb: ") + "\n"
-}
-
-func replaceTestPath(t *testing.T, target, p string) {
-	t.Helper()
-	if err := os.RemoveAll(p); err != nil {
-		t.Fatal(err)
-	}
-	linkTestPath(t, target, p)
 }
