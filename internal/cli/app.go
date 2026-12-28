@@ -58,7 +58,7 @@ type app struct {
 // workspaceDir is the physical path of the workspace.
 type options struct {
 	workspaceDir string
-	baseImage    config.BaseImage
+	baseImage    string
 	autoUpdate   bool
 	mounts       []mount.Mount
 	rebuildLevel imagebuilder.RebuildLevel
@@ -202,7 +202,7 @@ func (a *app) runInitCommand(opts initOptions) error {
 // The options override the configuration files.
 // It brings the images up to date and replaces curb with the container.
 // A bad mount fails before any image work.
-// curb then asks for the approval of a new base image. Without --no-run it also asks for new mounts.
+// curb then asks for the approval of new mounts. With --no-run it asks nothing.
 // Ctrl+C stops the image steps. It returns only on failure or for --no-run.
 func (a *app) runToolCommand(opts toolOptions) error {
 	t, _ := a.registry.Find(opts.name)
@@ -246,13 +246,15 @@ func (a *app) runToolCommand(opts toolOptions) error {
 	if err != nil {
 		return errors.New("cannot find podman on PATH")
 	}
-	if err := a.approveStart(approval.NewStore(approvalDir), o); err != nil {
-		return err
+	if !o.noRun {
+		if err := a.approveMounts(approval.NewStore(approvalDir), o.workspaceDir, o.mounts); err != nil {
+			return err
+		}
 	}
 	builder := imagebuilder.New(imagebuilder.Config{
 		Engine:       podman.CLI{BinPath: podmanPath},
 		LockDir:      stateDir,
-		BaseImage:    o.baseImage.Name,
+		BaseImage:    o.baseImage,
 		User:         userName,
 		UID:          os.Getuid(),
 		GID:          os.Getgid(),
@@ -329,7 +331,7 @@ func mergeOptions(opts toolOptions, workspaceConfig config.Config) options {
 		args:         opts.args,
 	}
 	if opts.baseImage != "" {
-		o.baseImage = config.BaseImage{Name: opts.baseImage, Trusted: true}
+		o.baseImage = opts.baseImage
 	}
 	if opts.noAutoUpdate {
 		o.autoUpdate = false

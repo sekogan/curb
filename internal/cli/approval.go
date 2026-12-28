@@ -8,119 +8,55 @@ import (
 	"strings"
 
 	"github.com/sekogan/curb/internal/approval"
-	"github.com/sekogan/curb/internal/config"
 	"github.com/sekogan/curb/internal/mount"
 )
 
-// approvalSubject is the kind of thing that the user approves.
-type approvalSubject string
-
-const (
-	baseImageSubject approvalSubject = "base image"
-	mountSubject     approvalSubject = "mount"
-)
-
-// approvalRequest is one thing that the user must approve.
-// configPath is the configuration file that asks for it. line describes it in the list for the user.
-type approvalRequest struct {
-	approval   approval.Approval
-	subject    approvalSubject
-	configPath string
-	line       string
-}
-
-// approveStart asks the user to approve the new base image and the new mounts of o and stores the approvals.
+// approveMounts asks the user to approve the new mounts of the workspace workspaceDir and stores the approvals.
+// Only mounts without a trusted origin need an approval.
 // It returns nil when nothing is new or the user agrees.
 // It lists what is new on stderr. Without a terminal it then asks nothing and returns an error.
-// With o.noRun it leaves out the mounts.
-func (a *app) approveStart(store approval.Store, o options) error {
-	requests, err := selectNewRequests(store, findApprovalRequests(o))
+func (a *app) approveMounts(store approval.Store, workspaceDir string, mounts []mount.Mount) error {
+	newMounts, err := selectNewMounts(store, workspaceDir, mount.SelectUntrusted(mounts))
 	if err != nil {
 		return fmt.Errorf("cannot read the approvals: %w", err)
 	}
-	if len(requests) == 0 {
+	if len(newMounts) == 0 {
 		return nil
 	}
-	fmt.Fprint(a.stderr, formatNewBaseImages(requests)+formatNewMounts(requests))
+	fmt.Fprint(a.stderr, formatNewMounts(newMounts))
 	if !a.isInteractive {
 		return errors.New("cannot ask for approval without a terminal\nstart curb once in a terminal to approve")
 	}
-	if !a.askApproval(formatQuestion(requests)) {
-		return notApprovedError(requests)
+	if !a.askApproval(formatQuestion(len(newMounts))) {
+		return notApprovedError(newMounts)
 	}
-	return storeApprovals(store, requests)
+	return storeApprovals(store, workspaceDir, newMounts)
 }
 
-// findApprovalRequests returns the requests for what workspace files give to o. The base image comes first.
-// With o.noRun it leaves out the mounts.
-func findApprovalRequests(o options) []approvalRequest {
-	var requests []approvalRequest
-	if !o.baseImage.Trusted {
-		requests = append(requests, newBaseImageRequest(o.baseImage))
-	}
-	if o.noRun {
-		return requests
-	}
-	for _, m := range mount.SelectUntrusted(o.mounts) {
-		requests = append(requests, newMountRequest(o.workspaceDir, m))
-	}
-	return requests
-}
-
-func newBaseImageRequest(b config.BaseImage) approvalRequest {
-	return approvalRequest{approval.ForBaseImage(b.Name), baseImageSubject, b.ConfigPath, fmt.Sprintf("- %q", b.Name)}
-}
-
-func newMountRequest(workspaceDir string, m mount.Mount) approvalRequest {
-	return approvalRequest{approval.ForMount(workspaceDir, m), mountSubject, m.ConfigPath, formatNewMount(m)}
-}
-
-// selectNewRequests returns the requests that store does not hold.
-func selectNewRequests(store approval.Store, requests []approvalRequest) ([]approvalRequest, error) {
-	var newRequests []approvalRequest
-	for _, r := range requests {
-		approved, err := store.Has(r.approval)
+// selectNewMounts returns the mounts whose approval store does not hold.
+func selectNewMounts(store approval.Store, workspaceDir string, mounts []mount.Mount) ([]mount.Mount, error) {
+	var newMounts []mount.Mount
+	for _, m := range mounts {
+		approved, err := store.Has(approval.ForMount(workspaceDir, m))
 		if err != nil {
 			return nil, err
 		}
 		if !approved {
-			newRequests = append(newRequests, r)
+			newMounts = append(newMounts, m)
 		}
 	}
-	return newRequests, nil
+	return newMounts, nil
 }
 
-// selectSubject returns the requests with subject.
-func selectSubject(requests []approvalRequest, subject approvalSubject) []approvalRequest {
-	var selected []approvalRequest
-	for _, r := range requests {
-		if r.subject == subject {
-			selected = append(selected, r)
-		}
-	}
-	return selected
-}
-
-// formatNewBaseImages returns the list of the base images of requests. Each one gets a heading.
-// A blank line follows each heading and each base image.
-func formatNewBaseImages(requests []approvalRequest) string {
-	var text strings.Builder
-	for _, r := range selectSubject(requests, baseImageSubject) {
-		fmt.Fprintf(&text, "New base image detected in %q:\n\n%s\n\n", r.configPath, r.line)
-	}
-	return text.String()
-}
-
-// formatNewMounts returns the list of the mounts of requests. Each configuration file gets a heading and its mounts.
+// formatNewMounts returns the list of mounts. Each configuration file gets a heading and its mounts.
 // A blank line follows each heading and each group of mounts.
-func formatNewMounts(requests []approvalRequest) string {
-	mounts := selectSubject(requests, mountSubject)
+func formatNewMounts(mounts []mount.Mount) string {
 	var text strings.Builder
 	for _, configPath := range findConfigPaths(mounts) {
 		var lines []string
-		for _, r := range mounts {
-			if r.configPath == configPath {
-				lines = append(lines, r.line)
+		for _, m := range mounts {
+			if m.ConfigPath == configPath {
+				lines = append(lines, formatNewMount(m))
 			}
 		}
 		noun := "mounts"
@@ -144,26 +80,22 @@ func formatNewMount(m mount.Mount) string {
 	return line + " (read-only)"
 }
 
-// findConfigPaths returns the configuration file of each request once, in the order of requests.
-func findConfigPaths(requests []approvalRequest) []string {
+// findConfigPaths returns the configuration file of each mount once, in the order of mounts.
+func findConfigPaths(mounts []mount.Mount) []string {
 	var paths []string
-	for _, r := range requests {
-		if !slices.Contains(paths, r.configPath) {
-			paths = append(paths, r.configPath)
+	for _, m := range mounts {
+		if !slices.Contains(paths, m.ConfigPath) {
+			paths = append(paths, m.ConfigPath)
 		}
 	}
 	return paths
 }
 
-// formatQuestion returns the question that covers all requests.
-func formatQuestion(requests []approvalRequest) string {
-	switch {
-	case len(requests) == 1:
+func formatQuestion(mountCount int) string {
+	if mountCount == 1 {
 		return "Approve?"
-	case len(selectSubject(requests, baseImageSubject)) == 0:
-		return fmt.Sprintf("Approve all %d mounts?", len(requests))
 	}
-	return fmt.Sprintf("Approve all %d changes?", len(requests))
+	return fmt.Sprintf("Approve all %d mounts?", mountCount)
 }
 
 // askApproval asks question and reports whether the user agrees.
@@ -180,23 +112,19 @@ func (a *app) askApproval(question string) bool {
 	return answer == "y" || answer == "yes"
 }
 
-func storeApprovals(store approval.Store, requests []approvalRequest) error {
-	for _, r := range requests {
-		if err := store.Add(r.approval); err != nil {
+func storeApprovals(store approval.Store, workspaceDir string, mounts []mount.Mount) error {
+	for _, m := range mounts {
+		if err := store.Add(approval.ForMount(workspaceDir, m)); err != nil {
 			return fmt.Errorf("cannot store the approval: %w", err)
 		}
 	}
 	return nil
 }
 
-// notApprovedError returns the error after the answer no.
-// It names the file of each base image and each file with mounts once.
-func notApprovedError(requests []approvalRequest) error {
+// notApprovedError returns the error after the answer no. It names each file with mounts once.
+func notApprovedError(mounts []mount.Mount) error {
 	lines := []string{"not approved"}
-	for _, configPath := range findConfigPaths(selectSubject(requests, baseImageSubject)) {
-		lines = append(lines, fmt.Sprintf("to start with another base image, edit %q", configPath))
-	}
-	for _, configPath := range findConfigPaths(selectSubject(requests, mountSubject)) {
+	for _, configPath := range findConfigPaths(mounts) {
 		lines = append(lines, fmt.Sprintf("to start without the mounts, edit %q", configPath))
 	}
 	return errors.New(strings.Join(lines, "\n"))

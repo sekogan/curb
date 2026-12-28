@@ -138,14 +138,13 @@ expose a critical path. The error says what is wrong.
 ### Approvals
 
 The agent can edit the configuration files of the project. So curb asks before
-it uses a new mount or a new base image from them. It remembers your answer. It
-asks again when the mount or the name of the base image changes. Read each line
-before you type `y`.
+it uses a new mount from them. It remembers your answer. It asks again when the
+mount changes. Read each line before you type `y`.
 
 Your own `~/.config/curb.yaml` and the command line need no approval.
 
 Without a terminal curb cannot ask, so it fails. Start it once in a terminal to
-approve.
+approve. With `--no-run` curb asks nothing.
 
 To take all approvals back, delete `~/.local/state/curb2/approvals`. If
 `XDG_STATE_HOME` is set, the directory is `$XDG_STATE_HOME/curb2/approvals`.

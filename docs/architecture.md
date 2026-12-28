@@ -88,6 +88,7 @@ allowed.
 
 - Podman holds the only lasting state of the images. This state is the images
   and their labels.
+- All workspaces share the image storage of podman.
 - No file records the state of an image or the latest tool version. The user and
   other programs can remove an image at any time.
 - A label marks every image that curb builds.
@@ -133,8 +134,9 @@ Locks are file locks. curb holds no lock when the container starts.
 
 ## Trust boundaries
 
-The tool can write the workspace. So curb does not trust the files there. A tool
-could otherwise give itself more access at the next start.
+The tool can write the workspace. So a mistake of the tool can change the
+configuration files there. Such a mistake must not give the tool more access at
+the next start.
 
 ### Protected places
 
@@ -148,19 +150,15 @@ A container can still get write access to a directory inside the home.
 
 ### Approvals
 
-A workspace configuration file can add mounts or change the base image. The
-local configuration file can do the same. curb asks the user on the host before
-it uses such a mount or base image. Values from the user configuration file and
-the command line come from the user and need no approval. No option replaces the
-question.
+A workspace configuration file can add mounts. The local configuration file can
+do the same. curb asks the user on the host before it uses such a mount. Mounts
+from the user configuration file and the command line come from the user and need
+no approval. No option replaces the question.
 
-An approval of a mount covers the physical paths and not the content of the
-file. It holds for one workspace.
+An approval covers the physical paths and not the content of the file. It holds
+for one workspace.
 
-All workspaces share the image storage of podman. A hostile base image can
-replace or imitate images that other workspaces use. So an approval of a base
-image holds for all workspaces. It comes before any podman command that can load
-or build an image. This also applies to a run that only builds images.
+A base image needs no approval. It gives the tool no more access to the host.
 
 ### Symlinks
 

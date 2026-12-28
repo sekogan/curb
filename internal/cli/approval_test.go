@@ -27,7 +27,12 @@ func (d testDirs) checkApprovalCount(t *testing.T, want int) {
 // answer starts the tool demo in a terminal with input on stdin.
 func (d testDirs) answer(t *testing.T, input string, args ...string) startResult {
 	t.Helper()
-	a := d.app(t)
+	return answerApp(t, d.app(t), input, args...)
+}
+
+// answerApp starts the tool demo with a in a terminal with input on stdin.
+func answerApp(t *testing.T, a *app, input string, args ...string) startResult {
+	t.Helper()
 	a.stdin = strings.NewReader(input)
 	a.isInteractive = true
 	return startApp(t, a, args...)
@@ -40,7 +45,7 @@ func (r startResult) checkAsked(t *testing.T, want bool) {
 	}
 }
 
-func TestToolCannotAddMountsToWorkspaceFiles(t *testing.T) {
+func TestNewMountsInWorkspaceFilesNeedApproval(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name, relPath, existingFile string
@@ -54,17 +59,17 @@ func TestToolCannotAddMountsToWorkspaceFiles(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			d := newTestDirs(t, "", "")
-			secretDir := filepath.Join(d.hostHomeDir, "secret")
-			makeDirs(t, secretDir, ".")
+			dataDir := filepath.Join(d.hostHomeDir, "data")
+			makeDirs(t, dataDir, ".")
 			if tt.existingFile != "" {
 				writeTestFile(t, filepath.Join(d.workspaceDir, tt.existingFile), "")
 			}
 			d.answer(t, "").checkGotToBuild(t)
 
 			configPath := filepath.Join(d.workspaceDir, tt.relPath)
-			writeTestFile(t, configPath, "mounts: ['~/secret:/data:rw']\n")
+			writeTestFile(t, configPath, "mounts: ['~/data:/data:rw']\n")
 			d.answer(t, "\n").checkStopped(t,
-				fmt.Sprintf("1 new mount detected in %q:\n\n- %q as \"/data\" (read/write)\n\nApprove? [y/N] ", configPath, secretDir)+
+				fmt.Sprintf("1 new mount detected in %q:\n\n- %q as \"/data\" (read/write)\n\nApprove? [y/N] ", configPath, dataDir)+
 					fmt.Sprintf("curb: not approved\ncurb: to start without the mounts, edit %q\n", configPath))
 			d.checkApprovalCount(t, 0)
 		})
@@ -79,10 +84,7 @@ func TestApprovalCoversTheTargetOfALink(t *testing.T) {
 			h := newHostTree(t, "home/me/a/", "home/me/b/", linkPath+" -> {root}/home/me/a",
 				"home/me/app/curb.yaml = mounts: ['{root}/"+linkPath+":/data']")
 			answer := func(input string) startResult {
-				a := h.app(t, "home/me/app")
-				a.stdin = strings.NewReader(input)
-				a.isInteractive = true
-				return startApp(t, a)
+				return answerApp(t, h.app(t, "home/me/app"), input)
 			}
 			question := func(target string) string {
 				return h.expand("1 new mount detected in \"{root}/home/me/app/curb.yaml\":\n\n" +
@@ -211,6 +213,10 @@ func TestApprovalPrompt(t *testing.T) {
 			"1 new mount detected in \"{workspace}/curb.yaml\":\n\n" +
 				"- \"{home}/a\" (read-only)\n\n" +
 				"Approve? [y/N] "},
+		{"base image and mount", "base-image: a:1\nmounts: [~/a]", "",
+			"1 new mount detected in \"{workspace}/curb.yaml\":\n\n" +
+				"- \"{home}/a\" (read-only)\n\n" +
+				"Approve? [y/N] "},
 		{"several mounts", "mounts: ['~/a:/a', ~/b, '~/b:/b:rw']", "",
 			"3 new mounts detected in \"{workspace}/curb.yaml\":\n\n" +
 				"- \"{home}/a\" as \"/a\" (read-only)\n" +
@@ -275,30 +281,56 @@ func TestApprovalWithoutTerminal(t *testing.T) {
 	d.checkApprovalCount(t, 0)
 }
 
-func TestNoRunAsksNothingAboutMounts(t *testing.T) {
+func TestNoRunAsksNothing(t *testing.T) {
 	t.Parallel()
-	d := newTestDirs(t, "", "mounts: [data]\n")
-	makeDirs(t, d.workspaceDir, "data")
-	a := d.app(t)
-	a.stdin = unreadableStdin{t}
-	a.isInteractive = true
-	r := startApp(t, a, "--no-run")
-	r.checkAsked(t, false)
-	r.checkGotToBuild(t)
-	d.checkApprovalCount(t, 0)
+	for _, isInteractive := range []bool{false, true} {
+		t.Run(fmt.Sprintf("terminal %v", isInteractive), func(t *testing.T) {
+			t.Parallel()
+			d := newTestDirs(t, "", "base-image: a:1\nmounts: [data]\n")
+			makeDirs(t, d.workspaceDir, "data")
+			a := d.app(t)
+			a.stdin = unreadableStdin{t}
+			a.isInteractive = isInteractive
+			r := startApp(t, a, "--no-run")
+			r.checkAsked(t, false)
+			r.checkGotToBuild(t)
+			d.checkApprovalCount(t, 0)
+		})
+	}
+}
+
+func TestBaseImageNeedsNoApproval(t *testing.T) {
+	t.Parallel()
+	tests := []struct{ name, sharedFile, localFile string }{
+		{"shared file", "base-image: a:1\n", ""},
+		{"local file", "base-image: b:1\n", "base-image: a:1\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			d := newTestDirs(t, "base-image: user:1\n", tt.sharedFile)
+			writeTestFile(t, filepath.Join(d.workspaceDir, "curb.local.yaml"), tt.localFile)
+			a := d.app(t)
+			a.stdin = unreadableStdin{t}
+			r := startApp(t, a)
+			r.checkGotToBuild(t)
+			if !strings.Contains(r.calls, "BASE_IMAGE=a:1 ") {
+				t.Errorf("podman calls = %q, want a build on a:1", r.calls)
+			}
+			d.checkApprovalCount(t, 0)
+		})
+	}
 }
 
 func TestPromptEscapesPaths(t *testing.T) {
 	t.Parallel()
-	const hostileName = "a\x1b[2J\nApprove?\u202e"
+	const unusualName = "a\x1b[2J\nApprove?\u202e"
 	const escapedName = `a\x1b[2J\nApprove?\u202e`
-	h := newHostTree(t, "home/me/"+hostileName+"/",
-		"home/me/"+hostileName+"2/curb.yaml = mounts: [\"../"+escapedName+":/x\\e[8m\"]")
-	a := h.app(t, "home/me/"+hostileName+"2")
-	a.stdin = strings.NewReader("n\n")
-	a.isInteractive = true
+	h := newHostTree(t, "home/me/"+unusualName+"/",
+		"home/me/"+unusualName+"2/curb.yaml = mounts: [\"../"+escapedName+":/x\\e[8m\"]")
+	a := h.app(t, "home/me/"+unusualName+"2")
 	configPath := h.rootDir + "/home/me/" + escapedName + "2/curb.yaml"
-	startApp(t, a).checkStopped(t, "1 new mount detected in \""+configPath+"\":\n\n"+
+	answerApp(t, a, "n\n").checkStopped(t, "1 new mount detected in \""+configPath+"\":\n\n"+
 		"- \""+h.rootDir+"/home/me/"+escapedName+"\" as \"/x\\x1b[8m\" (read-only)\n\n"+
 		"Approve? [y/N] curb: not approved\n"+
 		"curb: to start without the mounts, edit \""+configPath+"\"\n")

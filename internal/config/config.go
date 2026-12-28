@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -28,20 +27,9 @@ const defaultBaseImage = "node:lts-slim"
 
 // Config is the configuration of one workspace.
 type Config struct {
-	BaseImage  BaseImage
+	BaseImage  string
 	AutoUpdate bool
 	Mounts     []mount.Mount // in file order
-}
-
-// BaseImage is the base image of one workspace.
-type BaseImage struct {
-	Name string
-	// ConfigPath is the path of the configuration file that gave Name.
-	// It is always set when Trusted is false.
-	ConfigPath string
-	// Trusted means that the user chose Name or that Name is the default.
-	// A tool can write any other base image.
-	Trusted bool
 }
 
 // file is the YAML shape of a configuration file.
@@ -104,7 +92,7 @@ func valueError(node *yaml.Node, msg string) error {
 
 // Default returns the built-in configuration.
 func Default() Config {
-	return Config{BaseImage: BaseImage{Name: defaultBaseImage, Trusted: true}, AutoUpdate: true}
+	return Config{BaseImage: defaultBaseImage, AutoUpdate: true}
 }
 
 // Read returns the configuration of workspaceDir for the user whose home is hostHomeDir.
@@ -122,8 +110,6 @@ func Default() Config {
 // means the user home. A relative source is relative to the workspace.
 // Each mount has the path of its file as its ConfigPath.
 // Only the mounts of the user file have a trusted origin.
-// The base image is trusted when its name is the default or the one of the user file.
-// This also holds when a workspace file repeats that name.
 func Read(hostHomeDir, workspaceDir string) (Config, error) {
 	c := Default()
 	if err := c.readFile(userConfigPath(hostHomeDir), hostHomeDir, workspaceDir); err != nil {
@@ -132,7 +118,6 @@ func Read(hostHomeDir, workspaceDir string) (Config, error) {
 	for i := range c.Mounts {
 		c.Mounts[i].TrustedOrigin = true
 	}
-	trustedBaseImages := []string{defaultBaseImage, c.BaseImage.Name}
 	if workspaceConfigPath := FindWorkspaceConfig(workspaceDir); workspaceConfigPath != "" {
 		if err := c.readFile(workspaceConfigPath, hostHomeDir, workspaceDir); err != nil {
 			return Config{}, err
@@ -142,13 +127,11 @@ func Read(hostHomeDir, workspaceDir string) (Config, error) {
 			return Config{}, err
 		}
 	}
-	c.BaseImage.Trusted = slices.Contains(trustedBaseImages, c.BaseImage.Name)
 	return c, nil
 }
 
 // readFile applies the file at configPath on top of c. A missing file changes nothing.
 // The mounts of the file add to c.Mounts with configPath as their ConfigPath.
-// A base image of the file has configPath as its ConfigPath and is not trusted.
 // A leading ~/ in a mount source becomes hostHomeDir.
 // On error c stays unchanged.
 func (c *Config) readFile(configPath, hostHomeDir, workspaceDir string) error {
@@ -175,7 +158,7 @@ func (c *Config) readFile(configPath, hostHomeDir, workspaceDir string) error {
 		mounts = append(mounts, m)
 	}
 	if f.BaseImage != nil {
-		c.BaseImage = BaseImage{Name: string(*f.BaseImage), ConfigPath: configPath}
+		c.BaseImage = string(*f.BaseImage)
 	}
 	if f.AutoUpdate != nil {
 		c.AutoUpdate = bool(*f.AutoUpdate)
