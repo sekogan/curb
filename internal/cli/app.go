@@ -32,7 +32,7 @@ import (
 const programName = "curb"
 
 // version is the version of curb.
-const version = "2.1.0"
+const version = "2.2.0"
 
 // app is one curb process.
 // getenv returns the value of an environment variable, or "" when it is not set.
