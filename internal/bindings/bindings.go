@@ -3,6 +3,7 @@
 package bindings
 
 import (
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -48,9 +49,10 @@ type Config struct {
 // Bindings are the bindings between the host and the container of one tool run.
 type Bindings struct{ cfg Config }
 
-// optionalHostFiles are the optional host files that a run passes to the container.
+// optionalHostFiles are the physical paths of the optional host files that a run passes to the container.
+// A path is "" when the run passes no such file.
 type optionalHostFiles struct {
-	hasEtcGitconfig    bool
+	etcGitconfigPath   string
 	sshAgentSocketPath string
 }
 
@@ -71,32 +73,46 @@ func (b *Bindings) ProtectedPaths() []string {
 
 // HomeMounts returns the mounts of paths in the host home.
 // They are the paths that the tool needs, read-write, and then the git paths that exist now, read-only.
-// The host paths may go through symlinks.
-func (b *Bindings) HomeMounts() []mount.Mount {
+// The host paths are physical. A path that the tool needs may be missing.
+// It returns an error when it cannot follow one of the paths or podman cannot mount one of them.
+func (b *Bindings) HomeMounts() ([]mount.Mount, error) {
 	var mounts []mount.Mount
 	for _, p := range b.cfg.RequiredHomePaths {
-		mounts = append(mounts, b.homeMount(p, true))
+		m, err := b.homeMount(p, true)
+		if err != nil {
+			return nil, err
+		}
+		mounts = append(mounts, m)
 	}
 	for _, g := range gitHomePaths {
-		if m := b.homeMount(g.path, false); g.exists(m.HostPath) {
-			mounts = append(mounts, m)
+		if !g.exists(b.hostHomePath(g.path)) {
+			continue
 		}
+		m, err := b.homeMount(g.path, false)
+		if err != nil {
+			return nil, err
+		}
+		mounts = append(mounts, m)
 	}
-	return mounts
+	return mounts, nil
 }
 
 // RunOptions returns the podman run of image with the tool arguments
-// toolArgs. homeMounts are the mounts of HomeMounts with physical host paths.
+// toolArgs. homeMounts are the mounts of HomeMounts.
 func (b *Bindings) RunOptions(image string, homeMounts []mount.Mount, toolArgs []string) podman.RunOptions {
 	return b.runOptions(image, homeMounts, toolArgs, findOptionalHostFiles(etcGitconfigPath, b.cfg.Getenv("SSH_AUTH_SOCK")))
 }
 
-// findOptionalHostFiles reports which optional host files exist.
-// sshAgentSocketPath counts only when it names a socket.
+// findOptionalHostFiles returns the physical paths of the optional host files that exist.
+// etcGitconfigPath counts only when it leads to a regular file.
+// sshAgentSocketPath counts only when it leads to a socket.
 func findOptionalHostFiles(etcGitconfigPath, sshAgentSocketPath string) optionalHostFiles {
-	f := optionalHostFiles{hasEtcGitconfig: isRegularFile(etcGitconfigPath)}
-	if isSocket(sshAgentSocketPath) {
-		f.sshAgentSocketPath = sshAgentSocketPath
+	var f optionalHostFiles
+	if configPath, err := filepath.EvalSymlinks(etcGitconfigPath); err == nil && isRegularFile(configPath) {
+		f.etcGitconfigPath = configPath
+	}
+	if socketPath, err := filepath.EvalSymlinks(sshAgentSocketPath); err == nil && isSocket(socketPath) {
+		f.sshAgentSocketPath = socketPath
 	}
 	return f
 }
@@ -112,8 +128,8 @@ func (b *Bindings) runOptions(image string, homeMounts []mount.Mount, toolArgs [
 	r.Mounts = append(r.Mounts, mount.Mount{HostPath: b.cfg.WorkspaceDir, ContainerPath: b.cfg.WorkspaceDir, RW: true, Relabel: true})
 	r.Mounts = append(r.Mounts, b.cfg.Mounts...)
 	r.Mounts = append(r.Mounts, homeMounts...)
-	if files.hasEtcGitconfig {
-		r.Mounts = append(r.Mounts, mount.Mount{HostPath: etcGitconfigPath, ContainerPath: etcGitconfigPath})
+	if files.etcGitconfigPath != "" {
+		r.Mounts = append(r.Mounts, mount.Mount{HostPath: files.etcGitconfigPath, ContainerPath: etcGitconfigPath})
 	}
 	if files.sshAgentSocketPath != "" {
 		r.Mounts = append(r.Mounts, mount.Mount{HostPath: files.sshAgentSocketPath, ContainerPath: sshAgentContainerPath, RW: true})
@@ -128,16 +144,24 @@ func (b *Bindings) runOptions(image string, homeMounts []mount.Mount, toolArgs [
 }
 
 // homeMount returns a relabelled mount of the home path p of the host home.
-// The container path is the same path under the container home. rw makes it read-write.
-func (b *Bindings) homeMount(p string, rw bool) mount.Mount {
-	hostPath := filepath.Join(b.cfg.HostHomeDir, filepath.FromSlash(p))
+// The host path is physical. The container path is the same path under the container home.
+// rw makes it read-write.
+func (b *Bindings) homeMount(p string, rw bool) (mount.Mount, error) {
+	sourcePath := b.hostHomePath(p)
+	hostPath, err := mount.ResolvePath(sourcePath)
+	if err != nil {
+		return mount.Mount{}, fmt.Errorf("cannot mount %q: %w", sourcePath, err)
+	}
 	return mount.Mount{
 		HostPath:      hostPath,
 		ContainerPath: path.Join(b.cfg.ContainerHomeDir, p),
 		RW:            rw,
 		Relabel:       true,
-		SourcePath:    hostPath,
-	}
+	}, nil
+}
+
+func (b *Bindings) hostHomePath(p string) string {
+	return filepath.Join(b.cfg.HostHomeDir, filepath.FromSlash(p))
 }
 
 func isRegularFile(hostPath string) bool {

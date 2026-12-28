@@ -16,13 +16,11 @@ const maxFollowedLinks = 40
 // route is the way from the root directory to path.
 // files holds each directory on the way and then the file at path.
 // The directories that hold symlinks count too.
-// linkPaths are the physical paths of the symlinks on the way, in order.
 // physicalPath is where path leads.
 // The files end early when the rest of the way is missing. physicalPath then still has the missing names.
 type route struct {
 	path         string
 	files        []passedFile
-	linkPaths    []string
 	physicalPath string
 }
 
@@ -30,6 +28,24 @@ type route struct {
 type passedFile struct {
 	info       os.FileInfo
 	behindPath bool
+}
+
+// ResolvePath returns the physical path of the absolute path. The end of path may be missing.
+// It returns an error when it cannot follow path, for example in a symlink loop.
+// It also returns an error when podman cannot mount the physical path.
+func ResolvePath(path string) (string, error) {
+	r, err := findRoute(path)
+	if err != nil {
+		return "", err
+	}
+	return r.physicalPath, checkColon(r.physicalPath)
+}
+
+func checkColon(physicalPath string) error {
+	if strings.Contains(physicalPath, ":") {
+		return fmt.Errorf("podman cannot mount %q because of the colon", physicalPath)
+	}
+	return nil
 }
 
 // findRoute follows the absolute path as the kernel does.
@@ -70,7 +86,6 @@ func walkRoute(path string) (route, error) {
 		if followedLinks++; followedLinks > maxFollowedLinks {
 			return route{}, syscall.ELOOP
 		}
-		r.linkPaths = append(r.linkPaths, nextPath)
 		target, err := os.Readlink(nextPath)
 		if err != nil {
 			return route{}, err

@@ -1,6 +1,7 @@
 package bindings
 
 import (
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -21,14 +22,14 @@ func TestRunOptionsPlain(t *testing.T) {
 		RequiredHomePaths: []string{".tool.json", ".tool"},
 		Getenv:            envOf(nil),
 	})
-	got := b.runOptions("img", b.HomeMounts(), nil, optionalHostFiles{})
+	got := b.runOptions("img", mustFindHomeMounts(t, b), nil, optionalHostFiles{})
 	want := podman.RunOptions{
 		Image:   "img",
 		WorkDir: "/work",
 		Mounts: []mount.Mount{
 			{HostPath: "/work", ContainerPath: "/work", RW: true, Relabel: true},
-			{HostPath: "/h/.tool.json", ContainerPath: "/home/dev/.tool.json", RW: true, Relabel: true, SourcePath: "/h/.tool.json"},
-			{HostPath: "/h/.tool", ContainerPath: "/home/dev/.tool", RW: true, Relabel: true, SourcePath: "/h/.tool"},
+			{HostPath: "/h/.tool.json", ContainerPath: "/home/dev/.tool.json", RW: true, Relabel: true},
+			{HostPath: "/h/.tool", ContainerPath: "/home/dev/.tool", RW: true, Relabel: true},
 		},
 		Env: []string{"TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"},
 	}
@@ -51,7 +52,7 @@ func TestRunOptionsFull(t *testing.T) {
 		Getenv:            envOf(map[string]string{"SSH_AUTH_SOCK": "/ignored", "EDITOR": "vim", "HOME": "/x"}),
 	})
 	homeMounts := []mount.Mount{{HostPath: "/h/.tool", ContainerPath: "/home/dev/.tool", RW: true, Relabel: true}}
-	files := optionalHostFiles{hasEtcGitconfig: true, sshAgentSocketPath: "/tmp/agent.sock"}
+	files := optionalHostFiles{etcGitconfigPath: "/etc/static/gitconfig", sshAgentSocketPath: "/tmp/agent.sock"}
 	got := b.runOptions("img", homeMounts, []string{"-p", "hi"}, files)
 	want := podman.RunOptions{
 		Image:   "img",
@@ -61,7 +62,7 @@ func TestRunOptionsFull(t *testing.T) {
 			{HostPath: "/work/data", ContainerPath: "/work/data", Relabel: true},
 			{HostPath: "/work/extra", ContainerPath: "/mnt/extra", RW: true, Relabel: true},
 			{HostPath: "/h/.tool", ContainerPath: "/home/dev/.tool", RW: true, Relabel: true},
-			{HostPath: "/etc/gitconfig", ContainerPath: "/etc/gitconfig"},
+			{HostPath: "/etc/static/gitconfig", ContainerPath: "/etc/gitconfig"},
 			{HostPath: "/tmp/agent.sock", ContainerPath: "/run/ssh-agent.sock", RW: true},
 		},
 		Env:     []string{"SSH_AUTH_SOCK=/run/ssh-agent.sock", "EDITOR=vim", "TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"},
@@ -105,7 +106,7 @@ func TestProtectedPaths(t *testing.T) {
 
 func TestHomeMounts(t *testing.T) {
 	t.Parallel()
-	withGitDir, withWrongKinds := t.TempDir(), t.TempDir()
+	withGitDir, withWrongKinds, emptyDir := physicalTempDir(t), physicalTempDir(t), physicalTempDir(t)
 	writeFile(t, filepath.Join(withGitDir, ".gitconfig"))
 	makeDir(t, filepath.Join(withGitDir, ".config", "git"))
 	makeDir(t, filepath.Join(withWrongKinds, ".gitconfig"))
@@ -116,12 +117,12 @@ func TestHomeMounts(t *testing.T) {
 	}{
 		{"git files", withGitDir, true},
 		{"wrong kinds", withWrongKinds, false},
-		{"no files", t.TempDir(), false},
+		{"no files", emptyDir, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := New(Config{ContainerHomeDir: "/home/dev", HostHomeDir: tt.hostHomeDir, RequiredHomePaths: []string{".tool.json", ".tool"}}).HomeMounts()
+			got := mustFindHomeMounts(t, New(Config{ContainerHomeDir: "/home/dev", HostHomeDir: tt.hostHomeDir, RequiredHomePaths: []string{".tool.json", ".tool"}}))
 			want := []mount.Mount{
 				{HostPath: tt.hostHomeDir + "/.tool.json", ContainerPath: "/home/dev/.tool.json", RW: true, Relabel: true},
 				{HostPath: tt.hostHomeDir + "/.tool", ContainerPath: "/home/dev/.tool", RW: true, Relabel: true},
@@ -131,9 +132,6 @@ func TestHomeMounts(t *testing.T) {
 					mount.Mount{HostPath: tt.hostHomeDir + "/.gitconfig", ContainerPath: "/home/dev/.gitconfig", Relabel: true},
 					mount.Mount{HostPath: tt.hostHomeDir + "/.config/git", ContainerPath: "/home/dev/.config/git", Relabel: true})
 			}
-			for i := range want {
-				want[i].SourcePath = want[i].HostPath
-			}
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("HomeMounts = %+v, want %+v", got, want)
 			}
@@ -141,14 +139,61 @@ func TestHomeMounts(t *testing.T) {
 	}
 }
 
+func TestHomeMountsFollowLinks(t *testing.T) {
+	t.Parallel()
+	hostHomeDir := physicalTempDir(t)
+	writeFile(t, filepath.Join(hostHomeDir, "dotfiles", "gitconfig"))
+	makeDir(t, filepath.Join(hostHomeDir, "disk", "git"))
+	makeDir(t, filepath.Join(hostHomeDir, ".config"))
+	for path, target := range map[string]string{
+		".tool": "dotfiles/tool", "dotfiles/tool": "../disk/tool",
+		".gitconfig": "dotfiles/gitconfig", ".config/git": "../dotfiles/git", "dotfiles/git": "../disk/git",
+	} {
+		symlink(t, target, filepath.Join(hostHomeDir, path))
+	}
+	got := mustFindHomeMounts(t, New(Config{ContainerHomeDir: "/home/dev", HostHomeDir: hostHomeDir, RequiredHomePaths: []string{".tool"}}))
+	want := []mount.Mount{
+		{HostPath: hostHomeDir + "/disk/tool", ContainerPath: "/home/dev/.tool", RW: true, Relabel: true},
+		{HostPath: hostHomeDir + "/dotfiles/gitconfig", ContainerPath: "/home/dev/.gitconfig", Relabel: true},
+		{HostPath: hostHomeDir + "/disk/git", ContainerPath: "/home/dev/.config/git", Relabel: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("HomeMounts = %+v, want %+v", got, want)
+	}
+}
+
+func TestHomeMountsNameTheRefusedPath(t *testing.T) {
+	t.Parallel()
+	hostHomeDir := physicalTempDir(t)
+	symlink(t, "x:", filepath.Join(hostHomeDir, ".tool"))
+	_, err := New(Config{HostHomeDir: hostHomeDir, RequiredHomePaths: []string{".tool"}}).HomeMounts()
+	want := fmt.Sprintf("cannot mount %q: podman cannot mount %q because of the colon", hostHomeDir+"/.tool", hostHomeDir+"/x:")
+	if err == nil || err.Error() != want {
+		t.Errorf("HomeMounts error = %v, want %q", err, want)
+	}
+}
+
+func TestFindOptionalHostFilesFollowsLinks(t *testing.T) {
+	t.Parallel()
+	dir := physicalTempDir(t)
+	want := optionalHostFiles{etcGitconfigPath: filepath.Join(dir, "gitconfig"), sshAgentSocketPath: createListeningSocket(t)}
+	writeFile(t, want.etcGitconfigPath)
+	symlink(t, "gitconfig", filepath.Join(dir, "etc-gitconfig"))
+	symlink(t, want.sshAgentSocketPath, filepath.Join(dir, "first"))
+	symlink(t, "first", filepath.Join(dir, "second"))
+	if got := findOptionalHostFiles(filepath.Join(dir, "etc-gitconfig"), filepath.Join(dir, "second")); got != want {
+		t.Errorf("findOptionalHostFiles = %+v, want %+v", got, want)
+	}
+}
+
 func TestFindOptionalHostFiles(t *testing.T) {
 	t.Parallel()
-	etcGitconfigPath := filepath.Join(t.TempDir(), "gitconfig")
+	etcGitconfigPath := filepath.Join(physicalTempDir(t), "gitconfig")
 	writeFile(t, etcGitconfigPath)
 	sshAgentSocketPath := createListeningSocket(t)
 
 	got := findOptionalHostFiles(etcGitconfigPath, sshAgentSocketPath)
-	want := optionalHostFiles{hasEtcGitconfig: true, sshAgentSocketPath: sshAgentSocketPath}
+	want := optionalHostFiles{etcGitconfigPath: etcGitconfigPath, sshAgentSocketPath: sshAgentSocketPath}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("findOptionalHostFiles = %+v, want %+v", got, want)
 	}
@@ -174,6 +219,31 @@ func TestFindOptionalHostFilesSkipsWrongKinds(t *testing.T) {
 				t.Errorf("findOptionalHostFiles = %+v, want none", got)
 			}
 		})
+	}
+}
+
+func mustFindHomeMounts(t *testing.T, b *Bindings) []mount.Mount {
+	t.Helper()
+	mounts, err := b.HomeMounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mounts
+}
+
+func physicalTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func symlink(t *testing.T, target, path string) {
+	t.Helper()
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -203,6 +273,9 @@ func createListeningSocket(t *testing.T) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(socketDir) })
+	if socketDir, err = filepath.EvalSymlinks(socketDir); err != nil {
+		t.Fatal(err)
+	}
 	socketPath := filepath.Join(socketDir, "agent.sock")
 	l, err := net.Listen("unix", socketPath)
 	if err != nil {

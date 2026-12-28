@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -92,10 +91,6 @@ func TestParseSpec(t *testing.T) {
 		t.Run(tc.spec, func(t *testing.T) {
 			t.Parallel()
 			tc.want.Relabel = true
-			tc.want.SourcePath, _, _ = strings.Cut(tc.spec, ":")
-			if !filepath.IsAbs(tc.want.SourcePath) {
-				tc.want.SourcePath = filepath.Join(workspaceDir, tc.want.SourcePath)
-			}
 			m, err := ParseSpec(tc.spec, workspaceDir)
 			if err != nil {
 				t.Fatalf("ParseSpec(%q): %v", tc.spec, err)
@@ -641,6 +636,10 @@ func TestCheckMountsErrorsEscapePaths(t *testing.T) {
 		{
 			"workspace destination", "/w" + hostile, []Mount{{HostPath: "/a", ContainerPath: "/w" + hostile}},
 			`cannot mount "/a" at "/w` + escaped + `": the workspace is mounted there`,
+		},
+		{
+			"colon in the workspace", "/w" + hostile + ":", nil,
+			`cannot use "/w` + escaped + `:" as the workspace: podman cannot mount "/w` + escaped + `:" because of the colon`,
 		},
 		{
 			"workspace", "/usr/" + hostile, nil,

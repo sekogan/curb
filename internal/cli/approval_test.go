@@ -71,34 +71,35 @@ func TestToolCannotAddMountsToWorkspaceFiles(t *testing.T) {
 	}
 }
 
-func TestToolCannotSwapAnApprovedSource(t *testing.T) {
-	t.Parallel()
-	h := newHostTree(t, "home/me/secret/", "home/me/app/data/", "home/me/app/curb.yaml = mounts: ['data:/data']")
-	start := func() startResult {
-		a := h.app(t, "home/me/app")
-		a.stdin = strings.NewReader("y\n")
-		a.isInteractive = true
-		return startApp(t, a)
-	}
-	start().checkGotToBuild(t)
-	h.swap(t, "home/me/app/data", "{root}/home/me/secret")
-	start().checkStopped(t, h.logged("\"{root}/home/me/app/curb.yaml\": cannot mount \"{root}/home/me/app/data\": "+
-		linkMessage("home/me/app/data", "home/me/secret", "use \"{root}/home/me/secret\" as the source")))
-}
-
 func TestApprovalCoversTheTargetOfALink(t *testing.T) {
 	t.Parallel()
-	d := newTestDirs(t, "", "mounts: ['~/data:/data']\n")
-	makeDirs(t, d.hostHomeDir, "a", "b")
-	linkPath := filepath.Join(d.hostHomeDir, "data")
-	linkTestPath(t, "a", linkPath)
-	d.answer(t, "y\n").checkGotToBuild(t)
-	d.answer(t, "").checkGotToBuild(t)
-	replaceTestPath(t, "b", linkPath)
-	r := d.answer(t, "")
-	r.checkAsked(t, true)
-	if want := fmt.Sprintf("- %q as \"/data\" (read-only)\n", filepath.Join(d.hostHomeDir, "b")); !strings.Contains(r.stderr, want) {
-		t.Errorf("stderr = %q, want %q", r.stderr, want)
+	for _, linkPath := range []string{"home/me/data", "home/me/app/data", "srv/data"} {
+		t.Run(linkPath, func(t *testing.T) {
+			t.Parallel()
+			h := newHostTree(t, "home/me/a/", "home/me/b/", linkPath+" -> {root}/home/me/a",
+				"home/me/app/curb.yaml = mounts: ['{root}/"+linkPath+":/data']")
+			answer := func(input string) startResult {
+				a := h.app(t, "home/me/app")
+				a.stdin = strings.NewReader(input)
+				a.isInteractive = true
+				return startApp(t, a)
+			}
+			question := func(target string) string {
+				return h.expand("1 new mount detected in \"{root}/home/me/app/curb.yaml\":\n\n" +
+					"- \"{root}/" + target + "\" as \"/data\" (read-only)\n\nApprove? [y/N] ")
+			}
+			notApproved := h.expand("curb: not approved\ncurb: to start without the mounts, edit \"{root}/home/me/app/curb.yaml\"\n")
+
+			answer("n\n").checkStopped(t, question("home/me/a")+notApproved)
+			answer("y\n").checkGotToBuild(t)
+			r := answer("")
+			r.checkAsked(t, false)
+			r.checkGotToBuild(t)
+
+			h.swap(t, linkPath, "{root}/home/me/b")
+			answer("n\n").checkStopped(t, question("home/me/b")+notApproved)
+			answer("y\n").checkGotToBuild(t)
+		})
 	}
 }
 

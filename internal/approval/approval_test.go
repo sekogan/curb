@@ -33,7 +33,6 @@ func TestApprovalCoversOneMountInOneWorkspace(t *testing.T) {
 	mustAdd(t, s, ForMount("/w", approved))
 	fromFile := approved
 	fromFile.ConfigPath = "/w/curb.yaml"
-	fromFile.SourcePath = "/link"
 	tests := []struct {
 		name, workspaceDir string
 		m                  mount.Mount

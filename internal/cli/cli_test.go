@@ -32,7 +32,7 @@ func TestParseCommandLineCommands(t *testing.T) {
 		{"init", []string{"init"}, cliOptions{command: initCommand, init: initOptions{baseImage: config.Default().BaseImage.Name}}},
 		{"init with base image", []string{"init", "-b", "x"}, cliOptions{command: initCommand, init: initOptions{baseImage: "x"}}},
 		{"help option of init", []string{"init", "-b", "x", "-h"}, help},
-		{"tool", []string{"copilot", "--no-run"}, cliOptions{command: toolCommand, tool: toolOptions{name: "copilot", givenWorkspaceDir: workDir, workspaceDir: workDir, noRun: true}}},
+		{"tool", []string{"copilot", "--no-run"}, cliOptions{command: toolCommand, tool: toolOptions{name: "copilot", workspaceDir: workDir, noRun: true}}},
 		{"help option of a tool", []string{"claude", "--no-run", "-h", "--bogus"}, help},
 	}
 	for _, tt := range tests {
@@ -134,14 +134,14 @@ func TestParseToolOptionsValues(t *testing.T) {
 		{
 			"mounts in order", []string{"-m", "x", "--mount", "y:/y:rw"},
 			toolOptions{workspaceDir: startDir, mounts: []mount.Mount{
-				{HostPath: xDir, ContainerPath: xDir, Relabel: true, SourcePath: xDir, TrustedOrigin: true},
-				{HostPath: yDir, ContainerPath: "/y", RW: true, Relabel: true, SourcePath: yDir, TrustedOrigin: true},
+				{HostPath: xDir, ContainerPath: xDir, Relabel: true, TrustedOrigin: true},
+				{HostPath: yDir, ContainerPath: "/y", RW: true, Relabel: true, TrustedOrigin: true},
 			}},
 		},
 		{
 			"mounts against the final workspace", []string{"-m", "b", "-C", "a"},
 			toolOptions{workspaceDir: filepath.Join(startDir, "a"), mounts: []mount.Mount{
-				{HostPath: filepath.Join(startDir, "a", "b"), ContainerPath: filepath.Join(startDir, "a", "b"), Relabel: true, SourcePath: filepath.Join(startDir, "a", "b"), TrustedOrigin: true},
+				{HostPath: filepath.Join(startDir, "a", "b"), ContainerPath: filepath.Join(startDir, "a", "b"), Relabel: true, TrustedOrigin: true},
 			}},
 		},
 		{"rebuild alone", []string{"--rebuild"}, toolOptions{workspaceDir: startDir, rebuildLevel: imagebuilder.RebuildTool}},
@@ -163,7 +163,6 @@ func TestParseToolOptionsValues(t *testing.T) {
 			}
 			want := cliOptions{command: toolCommand, tool: tt.want}
 			want.tool.name = "demo"
-			want.tool.givenWorkspaceDir = want.tool.workspaceDir
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("parseCommandLine(%q) = %+v, want %+v", args, got, want)
 			}
@@ -243,7 +242,6 @@ func TestUsageListsRegisteredTools(t *testing.T) {
 		"The mounts of all files add up.",
 		"curb asks before it uses a new base image or a new mount from a workspace file.",
 		"Asks before it uses a new base\n                             image but not about new mounts.",
-		"curb follows a symlink in the path of the workspace or of a mount only if",
 		"relabelled for SELinux",
 		"Arguments after -- go to the tool",
 	} {

@@ -164,14 +164,9 @@ or build an image. This also applies to a run that only builds images.
 
 ### Symlinks
 
-A tool can replace a path in its workspace with a symlink. The next start would
-then mount what the tool chose. So curb follows a symlink in the path of a mount
-only where no container can write. It refuses any other link there. This rule
-depends on the protected places above.
-
-This rule does not cover the path of the workspace. The user chooses that path
-at each start. curb accepts one risk there. A tool that ran in a parent
-directory can swap a project for a link.
+curb follows every symlink in the path of the workspace or of a mount. This also
+covers the mounts that curb adds itself. The checks, the approvals and podman
+all use the resolved path.
 
 ## Configuration format
 

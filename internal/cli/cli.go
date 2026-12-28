@@ -48,18 +48,16 @@ type initOptions struct {
 }
 
 // toolOptions are the options of a tool start.
-// givenWorkspaceDir is the path of the workspace as the user gave it.
-// workspaceDir is its physical path.
+// workspaceDir is the physical path of the workspace.
 type toolOptions struct {
-	name              string
-	givenWorkspaceDir string
-	workspaceDir      string
-	baseImage         string
-	mounts            []mount.Mount
-	rebuildLevel      imagebuilder.RebuildLevel
-	noRun             bool
-	noAutoUpdate      bool
-	args              []string
+	name         string
+	workspaceDir string
+	baseImage    string
+	mounts       []mount.Mount
+	rebuildLevel imagebuilder.RebuildLevel
+	noRun        bool
+	noAutoUpdate bool
+	args         []string
 }
 
 // parseCommandLine parses args, the command line after the program name.
@@ -174,7 +172,6 @@ loop:
 	if o.rebuildLevel, err = parseRebuildLevel(level); err != nil {
 		return cliOptions{}, err
 	}
-	o.givenWorkspaceDir = selectedDir
 	if o.workspaceDir, err = filepath.EvalSymlinks(selectedDir); err != nil {
 		return cliOptions{}, err
 	}
@@ -286,10 +283,6 @@ precedence over earlier ones.
 The files are YAML with the keys base-image, auto-update and mounts.
 The mounts of all files add up. Options take precedence over all files.
 curb asks before it uses a new base image or a new mount from a workspace file.
-
-curb follows a symlink in the path of the workspace or of a mount only if the
-link lies directly in your home, in a directory on the way to it or in
-~/.config.
 
 Options:
   -C, --directory DIR        Use DIR as the workspace. A relative DIR is

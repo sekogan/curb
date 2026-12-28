@@ -126,14 +126,14 @@ mounts:
 
 ### Mounts
 
-A mount is read-only unless you add `:rw`. `DEST` defaults to the host path of
-`SRC`. A relative `SRC` starts at the project directory. A leading `~/` means
-your home.
+A mount is read-only unless you add `:rw`. A relative `SRC` starts at the
+project directory. A leading `~/` means your home.
+
+curb follows symlinks in the path of the project and of `SRC`. `DEST` defaults
+to the real path of `SRC`.
 
 curb refuses a project directory or a mount that would break the container or
-expose a critical path. It also refuses a symlink that an agent could have
-changed. The error says what is wrong. If the target of a refused symlink is
-right, use its real path.
+expose a critical path. The error says what is wrong.
 
 ### Approvals
 

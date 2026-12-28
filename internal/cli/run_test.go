@@ -24,11 +24,10 @@ func TestStartInChildProcess(t *testing.T) {
 	t.Fatalf("curb came back: %v", a.runCommand([]string{"demo"}))
 }
 
-// startToRun starts the tool demo in workDir in a child process.
+// startToRun starts the tool demo in workDir in a child process with podman.
 // It returns the values of -v that podman run gets.
-func (h hostTree) startToRun(t *testing.T, workDir string) []string {
+func (h hostTree) startToRun(t *testing.T, workDir string, podman fakePodman) []string {
 	t.Helper()
-	podman := newFakePodman(t, "")
 	cmd := exec.Command(os.Args[0], "-test.run=^TestStartInChildProcess$")
 	cmd.Env = append(os.Environ(), childWorkDirEnv+"="+h.path(workDir), "HOME="+h.path("home/me"), "PATH="+podman.dir+":"+os.Getenv("PATH"))
 	output, _ := cmd.CombinedOutput()
@@ -52,13 +51,26 @@ func TestPodmanGetsPhysicalPaths(t *testing.T) {
 		"home -> var/home", "var/home/me/dotfiles/gitconfig", "var/home/me/.gitconfig -> dotfiles/gitconfig",
 		"mnt/demo/", "var/home/me/.demo -> {root}/mnt/demo", "mnt/src/app/", "var/home/me/src -> {root}/mnt/src",
 		"mnt/data/", "var/home/me/data -> {root}/mnt/data", "home/me/.config/curb.yaml = mounts: ['~/data:/data']")
-	got := h.startToRun(t, "home/me/src/app")
+	got := h.startToRun(t, "home/me/src/app", newFakePodman(t, ""))
 	for _, want := range []string{
 		"{root}/mnt/src/app:{root}/mnt/src/app:z",
 		"{root}/mnt/data:/data:ro,z",
 		"{root}/mnt/demo:/home/dev/.demo:z",
 		"{root}/var/home/me/dotfiles/gitconfig:/home/dev/.gitconfig:ro,z",
 	} {
+		if !slices.Contains(got, h.expand(want)) {
+			t.Errorf("podman run got the mounts %q, want %q in them", got, h.expand(want))
+		}
+	}
+}
+
+func TestLinkThatChangesDuringTheBuildHasNoEffect(t *testing.T) {
+	t.Parallel()
+	h := newHostTree(t, "home/me/app/", "home/me/a/", "home/me/b/", "home/me/data -> a", "home/me/.demo -> a",
+		"home/me/.config/curb.yaml = mounts: ['~/data:/data']")
+	changeLinks := "ln -sfn b '" + h.path("home/me/data") + "'; ln -sfn b '" + h.path("home/me/.demo") + "'"
+	got := h.startToRun(t, "home/me/app", newFakePodman(t, changeLinks))
+	for _, want := range []string{"{root}/home/me/a:/data:ro,z", "{root}/home/me/a:/home/dev/.demo:z"} {
 		if !slices.Contains(got, h.expand(want)) {
 			t.Errorf("podman run got the mounts %q, want %q in them", got, h.expand(want))
 		}

@@ -28,8 +28,6 @@ type Mount struct {
 	// ConfigPath is the path of the configuration file that gave the mount.
 	// It is "" for a mount from the command line.
 	ConfigPath string
-	// SourcePath is the absolute source path before symlinks are resolved.
-	SourcePath string
 	// TrustedOrigin means that the user gave the mount in the user file or on the command line.
 	// A tool can write any other origin.
 	TrustedOrigin bool
@@ -44,7 +42,9 @@ func (m Mount) Mode() string {
 }
 
 // ParseSpec turns SRC[:DEST][:ro|rw] into a relabelled Mount. A relative SRC is
-// resolved against workspaceDir. Without DEST the ContainerPath is the HostPath.
+// resolved against workspaceDir. The HostPath is the physical path of SRC.
+// Without DEST the ContainerPath is the HostPath.
+// A missing SRC is an error. So is a colon in its physical path.
 // The HostPath and the ContainerPath are clean: they have no trailing slash and no "..".
 // ConfigPath and TrustedOrigin stay unset.
 func ParseSpec(spec, workspaceDir string) (Mount, error) {
@@ -78,7 +78,10 @@ func ParseSpec(spec, workspaceDir string) (Mount, error) {
 	if err != nil {
 		return Mount{}, fmt.Errorf("mount source %q does not exist", srcPath)
 	}
-	m := Mount{HostPath: hostPath, ContainerPath: destPath, RW: mode == "rw", Relabel: true, SourcePath: sourcePath}
+	if err := checkColon(hostPath); err != nil {
+		return Mount{}, fmt.Errorf("cannot mount %q: %w", sourcePath, err)
+	}
+	m := Mount{HostPath: hostPath, ContainerPath: destPath, RW: mode == "rw", Relabel: true}
 	if destPath == "" {
 		m.ContainerPath = hostPath
 	}
@@ -102,6 +105,7 @@ func splitSpec(spec string) []string {
 // The host path of a relabelled mount must not equal, hold or lie inside the system paths.
 // Two mounts must not share a container path unless they have the same host path and mode.
 // The same rules hold for workspaceDir as a relabelled mount at its own path.
+// workspaceDir must not hold a colon.
 // Each error is one line. It names the container path too when it differs from the host path.
 // An error of a mount with a ConfigPath starts with the quoted ConfigPath.
 func CheckMounts(mounts []Mount, workspaceDir string, protectedPaths []string) error {
@@ -114,13 +118,20 @@ func CheckMounts(mounts []Mount, workspaceDir string, protectedPaths []string) e
 			return m.quoteOrigin(err)
 		}
 	}
-	if err := checkContainerPath(workspaceDir, protectedPaths); err != nil {
-		return fmt.Errorf("cannot use %q as the workspace: %w", workspaceDir, err)
-	}
-	if err := checkHostPath(workspaceDir); err != nil {
+	if err := checkWorkspace(workspaceDir, protectedPaths); err != nil {
 		return fmt.Errorf("cannot use %q as the workspace: %w", workspaceDir, err)
 	}
 	return nil
+}
+
+func checkWorkspace(workspaceDir string, protectedPaths []string) error {
+	if err := checkContainerPath(workspaceDir, protectedPaths); err != nil {
+		return err
+	}
+	if err := checkHostPath(workspaceDir); err != nil {
+		return err
+	}
+	return checkColon(workspaceDir)
 }
 
 // RemoveDuplicates returns mounts without the mounts that repeat an earlier one.
