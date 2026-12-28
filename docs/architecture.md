@@ -122,9 +122,11 @@ Rejected alternatives:
 
 ### Symlinks in mounted paths
 
-A tool can replace a path in its workspace with a symlink. The next start would then mount what the tool chose. So curb follows a symlink only where no container can write. It refuses any other link in a path that it mounts.
+A tool can replace a path in its workspace with a symlink. The next start would then mount what the tool chose. So curb follows a symlink in the path of a mount only where no container can write. It refuses any other link there.
 
 This rule depends on the protection of these places. curb never gives them to a container as writable.
+
+This rule does not cover the path of the workspace. The user chooses that path at each start. curb accepts one risk there. A tool that ran in a parent directory can swap a project for a link. The same rule for the workspace was rejected, because projects often sit behind links.
 
 Rejected alternatives:
 

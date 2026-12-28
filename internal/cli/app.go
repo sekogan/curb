@@ -289,11 +289,12 @@ func (a *app) runToolCommand(opts toolOptions) error {
 	return podman.CLI{BinPath: podmanPath}.ExecRun(b.RunOptions(builder.ToolImageName(), homeMounts, o.args))
 }
 
-// checkPaths returns an error when the path of the workspace or of a mount goes through a symlink outside linkDirs.
+// checkPaths returns an error when the path of a mount goes through a symlink outside linkDirs.
+// It also returns an error when the path of the workspace goes through a symlink inside the workspace.
 // It also returns an error when the container could change one of protectedHostPaths.
 // It also returns an error when a path no longer leads to its physical path in o or homeMounts.
 func checkPaths(o options, homeMounts []mount.Mount, linkDirs, protectedHostPaths []string) error {
-	if err := mount.CheckWorkspace(o.givenWorkspaceDir, o.workspaceDir, linkDirs); err != nil {
+	if err := mount.CheckWorkspace(o.givenWorkspaceDir, o.workspaceDir); err != nil {
 		return err
 	}
 	if err := mount.CheckSources(o.mounts, linkDirs); err != nil {

@@ -84,13 +84,25 @@ func TestStartWithLinks(t *testing.T) {
 		},
 		{
 			"one linked project", []string{"home/me/src/", "mnt/ssd/app/", "home/me/src/app -> {root}/mnt/ssd/app"},
-			[]string{"-C", app},
-			"cannot use \"" + app + "\" as the workspace: " + linkMessage("home/me/src/app", "mnt/ssd/app", "pass -C \"{root}/mnt/ssd/app\""),
+			[]string{"-C", app}, "",
 		},
 		{
 			"directory in a linked project", []string{"home/me/src/", "mnt/ssd/app/sub/", "home/me/src/app -> {root}/mnt/ssd/app"},
-			[]string{"-C", app + "/sub"},
-			"cannot use \"" + app + "/sub\" as the workspace: " + linkMessage("home/me/src/app", "mnt/ssd/app", "pass -C \"{root}/mnt/ssd/app/sub\""),
+			[]string{"-C", app + "/sub"}, "",
+		},
+		{
+			"link in the workspace to the workspace", []string{"home/me/src/app/", "home/me/src/app/self -> ."},
+			[]string{"-C", app + "/self"},
+			"cannot use \"" + app + "/self\" as the workspace: " + linkMessage("home/me/src/app/self", "home/me/src/app", "pass -C \""+app+"\""),
+		},
+		{
+			"link deep in the workspace to the workspace", []string{"home/me/src/app/sub/", "home/me/src/app/sub/up -> .."},
+			[]string{"-C", app + "/sub/up"},
+			"cannot use \"" + app + "/sub/up\" as the workspace: " + linkMessage("home/me/src/app/sub/up", "home/me/src/app", "pass -C \""+app+"\""),
+		},
+		{
+			"link next to a workspace with the same prefix", []string{"home/me/src/app/", "home/me/src/app-link -> app"},
+			[]string{"-C", app + "-link"}, "",
 		},
 		{
 			"link outside the home", []string{"srv/b/", "srv/a -> b"},
@@ -165,11 +177,6 @@ func TestToolCannotSwapAPath(t *testing.T) {
 			"target of a link in the home", "home/me/app/data",
 			[]string{"home/me/app/data/", "home/me/data -> app/data"}, []string{"-m", "{root}/home/me/data:/data"},
 			"cannot mount \"{root}/home/me/data\": " + dataLink,
-		},
-		{
-			"workspace", "home/me/src/app",
-			[]string{"home/me/src/app/"}, []string{"-C", "{root}/home/me/src/app"},
-			"cannot use \"{root}/home/me/src/app\" as the workspace: " + linkMessage("home/me/src/app", "home/me/.ssh/id", "pass -C \""+secret+"\""),
 		},
 		{
 			"linked git file", "home/me/dotfiles/gitconfig",

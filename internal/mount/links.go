@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// LinkDirs returns the directories whose symlinks curb follows.
+// LinkDirs returns the directories whose symlinks are safe to follow.
 // They are the home, each parent of the home and ~/.config.
 // The parents of the physical home count too.
 // So does each directory that holds a symlink on the way to the home.
@@ -36,14 +36,27 @@ func withParents(dir string) []string {
 	return dirs
 }
 
-// CheckWorkspace returns an error when the path givenDir goes through a symlink outside linkDirs.
+// CheckWorkspace returns an error when the path givenDir goes through a symlink inside the directory it leads to.
 // It also returns an error when the physical path holds a colon or is no longer physicalDir.
-func CheckWorkspace(givenDir, physicalDir string, linkDirs []string) error {
-	resolvedDir, err := resolvePath(givenDir, linkDirs)
+func CheckWorkspace(givenDir, physicalDir string) error {
+	resolvedDir, err := resolveWorkspace(givenDir)
 	if err != nil {
 		return workspaceError(givenDir, err)
 	}
 	return checkUnchanged(givenDir, physicalDir, resolvedDir)
+}
+
+func resolveWorkspace(givenDir string) (string, error) {
+	r, err := findRoute(givenDir)
+	if err != nil {
+		return "", err
+	}
+	for _, linkPath := range r.linkPaths {
+		if _, inside := findContainingPath(linkPath, []string{r.physicalPath}); inside {
+			return "", newLinkError(linkPath, r.physicalPath)
+		}
+	}
+	return r.physicalPath, checkColon(r.physicalPath)
 }
 
 func workspaceError(givenDir string, err error) error {
@@ -149,16 +162,24 @@ func resolvePath(path string, linkDirs []string) (string, error) {
 		if safe {
 			continue
 		}
-		link, err := findRoute(linkPath)
-		if err != nil {
-			return "", err
-		}
-		return "", linkError{linkPath, link.physicalPath, r.physicalPath}
+		return "", newLinkError(linkPath, r.physicalPath)
 	}
-	if strings.Contains(r.physicalPath, ":") {
-		return "", fmt.Errorf("podman cannot mount %q because of the colon", r.physicalPath)
+	return r.physicalPath, checkColon(r.physicalPath)
+}
+
+func newLinkError(linkPath, physicalPath string) error {
+	link, err := findRoute(linkPath)
+	if err != nil {
+		return err
 	}
-	return r.physicalPath, nil
+	return linkError{linkPath, link.physicalPath, physicalPath}
+}
+
+func checkColon(physicalPath string) error {
+	if strings.Contains(physicalPath, ":") {
+		return fmt.Errorf("podman cannot mount %q because of the colon", physicalPath)
+	}
+	return nil
 }
 
 // isOneOf reports whether dir is the same directory as one of dirs. Missing dirs do not count.

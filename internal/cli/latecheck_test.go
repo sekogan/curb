@@ -19,7 +19,7 @@ func TestToolCannotSwapAPathDuringTheBuild(t *testing.T) {
 		},
 		{
 			"workspace", "home/me/src/app", secret,
-			"cannot use \"{root}/home/me/src/app\" as the workspace: " + linkMessage("home/me/src/app", "home/me/secret", "pass -C \""+secret+"\""),
+			"\"{root}/home/me/src/app\" changed during the start: start curb again",
 		},
 		{
 			"linked tool directory", "home/me/dotfiles/demo", secret,

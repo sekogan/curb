@@ -124,15 +124,15 @@ Deleting an approval does not remove the images. After a bad base image, stop yo
 
 ### Symlinks
 
-A tool can replace a directory or a file in its workspace with a symlink. The next start would then mount another host path. So curb follows a symlink only in places that no tool can write. The link must lie directly in one of these directories:
+A tool can replace a directory or a file in its workspace with a symlink. The next start would then mount another host path. So curb follows a symlink in the path of a mount only in places that no tool can write. The link must lie directly in one of these directories:
 
 - your home, such as `~/src` or `~/.gitconfig`
 - a directory on the way to your home, such as `/` with a link from `/home` to `/var/home`
 - `~/.config`
 
-curb refuses every other link in the path of the workspace or of a mount. This also covers the git files and the tool directories that curb mounts itself. The error names the link and its target. If the target is right, use the physical path instead. curb checks all paths again just before the container starts. `--no-run` follows the same rule, because the later start would fail anyway.
+curb refuses every other link in the path of a mount. This also covers the git files and the tool directories that curb mounts itself. The error names the link and its target. If the target is right, use the physical path instead. curb checks all paths again just before the container starts. `--no-run` follows the same rule, because the later start would fail anyway.
 
-curb cannot see a link to the workspace if your shell shows the physical path. This happens after `cd -P`.
+The path of the workspace may go through symlinks in any place. curb refuses only a link that lies inside the workspace it leads to. A tool that ran in a parent directory could replace a project with a link to another host path. curb does not detect this. So check your project directories after you run a tool in a directory that contains them.
 
 ## Updating the image
 
