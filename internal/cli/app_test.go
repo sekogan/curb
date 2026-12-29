@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -269,8 +270,8 @@ func TestInitWritesFile(t *testing.T) {
 			if c.BaseImage != tt.wantImage {
 				t.Errorf("read base image %q, want %q", c.BaseImage, tt.wantImage)
 			}
-			if found := config.FindWorkspaceConfig(workDir); found != configPath {
-				t.Errorf("FindWorkspaceConfig = %q, want %q", found, configPath)
+			if found := config.FindWorkspaceConfigs(workDir); !slices.Equal(found, []string{configPath}) {
+				t.Errorf("FindWorkspaceConfigs = %q, want only %q", found, configPath)
 			}
 		})
 	}
@@ -278,7 +279,7 @@ func TestInitWritesFile(t *testing.T) {
 
 func TestInitRefusesExistingFile(t *testing.T) {
 	t.Parallel()
-	for _, existingPath := range []string{"curb.yaml", filepath.Join(".config", "curb.yaml")} {
+	for _, existingPath := range []string{"curb.yaml", "curb.local.yaml", ".config/curb.yaml", ".config/curb.local.yaml"} {
 		t.Run(existingPath, func(t *testing.T) {
 			t.Parallel()
 			workDir := t.TempDir()

@@ -20,7 +20,7 @@ import (
 // FileName is the name of a configuration file.
 const FileName = "curb.yaml"
 
-// LocalFileName is the name of a local configuration file. It sits next to a workspace file.
+// LocalFileName is the name of a local configuration file.
 const LocalFileName = "curb.local.yaml"
 
 const defaultBaseImage = "node:lts-slim"
@@ -96,10 +96,7 @@ func Default() Config {
 }
 
 // Read returns the configuration of workspaceDir for the user whose home is hostHomeDir.
-// It starts from the defaults. It applies the user file, the workspace file and the local file in this order.
-// The workspace file is the one that FindWorkspaceConfig returns.
-// The local file is LocalFileName in the directory of the workspace file.
-// Without a workspace file there is no local file.
+// It starts from the defaults. It applies the user file and then the files that FindWorkspaceConfigs returns.
 // A missing file changes nothing.
 //
 // A file is a YAML mapping. The keys are base-image (a string), auto-update
@@ -118,12 +115,8 @@ func Read(hostHomeDir, workspaceDir string) (Config, error) {
 	for i := range c.Mounts {
 		c.Mounts[i].TrustedOrigin = true
 	}
-	if workspaceConfigPath := FindWorkspaceConfig(workspaceDir); workspaceConfigPath != "" {
-		if err := c.readFile(workspaceConfigPath, hostHomeDir, workspaceDir); err != nil {
-			return Config{}, err
-		}
-		localConfigPath := filepath.Join(filepath.Dir(workspaceConfigPath), LocalFileName)
-		if err := c.readFile(localConfigPath, hostHomeDir, workspaceDir); err != nil {
+	for _, configPath := range FindWorkspaceConfigs(workspaceDir) {
+		if err := c.readFile(configPath, hostHomeDir, workspaceDir); err != nil {
 			return Config{}, err
 		}
 	}
@@ -223,17 +216,24 @@ func expandHome(spec, hostHomeDir string) string {
 	return spec
 }
 
-// FindWorkspaceConfig returns the first of workspaceDir/curb.yaml and workspaceDir/.config/curb.yaml that exists, or "".
-func FindWorkspaceConfig(workspaceDir string) string {
-	for _, configPath := range []string{
-		filepath.Join(workspaceDir, FileName),
-		filepath.Join(workspaceDir, ".config", FileName),
-	} {
-		if info, err := os.Stat(configPath); err == nil && info.Mode().IsRegular() {
-			return configPath
+// FindWorkspaceConfigs returns the configuration files of workspaceDir in the order in which they apply.
+// They are FileName and LocalFileName in workspaceDir. Each one is optional.
+// If neither exists, they are the same two files in workspaceDir/.config.
+// The result is empty only if none of the four files exists.
+func FindWorkspaceConfigs(workspaceDir string) []string {
+	for _, dir := range []string{workspaceDir, filepath.Join(workspaceDir, ".config")} {
+		var configPaths []string
+		for _, name := range []string{FileName, LocalFileName} {
+			configPath := filepath.Join(dir, name)
+			if info, err := os.Stat(configPath); err == nil && info.Mode().IsRegular() {
+				configPaths = append(configPaths, configPath)
+			}
+		}
+		if len(configPaths) > 0 {
+			return configPaths
 		}
 	}
-	return ""
+	return nil
 }
 
 // ProtectedUserPaths returns the host paths that the container must not change.

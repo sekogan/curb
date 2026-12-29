@@ -271,15 +271,15 @@ It also rebuilds the images when their Dockerfiles in curb have changed.
 Commands:
   help    Show this help message.
   init    Write %[2]s in the current directory.
-          Fails if %[2]s or .config/%[2]s already exists.
+          Fails if %[2]s or %[4]s already exists there
+          or in .config.
     -b, --base-image IMAGE     Base image to write into the file
                                (default: %[3]s)
 
-Configuration is read from ~/.config/%[2]s, then from %[2]s in the
-workspace directory. If the workspace has no %[2]s, .config/%[2]s
-there is read instead. Then %[4]s is read from the directory of the
-workspace file. It is ignored if there is no workspace file. Later files take
-precedence over earlier ones.
+Configuration is read from ~/.config/%[2]s, then from %[2]s and
+%[4]s in the workspace directory. If neither of the two exists
+there, both are read from .config in the workspace directory instead. Each
+file is optional. Later files take precedence over earlier ones.
 The files are YAML with the keys base-image, auto-update and mounts.
 The mounts of all files add up. Options take precedence over all files.
 curb asks before it uses a new mount from a workspace file.

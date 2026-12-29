@@ -47,26 +47,15 @@ func (r startResult) checkAsked(t *testing.T, want bool) {
 
 func TestNewMountsInWorkspaceFilesNeedApproval(t *testing.T) {
 	t.Parallel()
-	tests := []struct {
-		name, relPath, existingFile string
-	}{
-		{"shared file", "curb.yaml", ""},
-		{"file in .config", ".config/curb.yaml", ""},
-		{"local file", "curb.local.yaml", "curb.yaml"},
-		{"local file in .config", ".config/curb.local.yaml", ".config/curb.yaml"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for _, relPath := range []string{"curb.yaml", "curb.local.yaml", ".config/curb.yaml", ".config/curb.local.yaml"} {
+		t.Run(relPath, func(t *testing.T) {
 			t.Parallel()
 			d := newTestDirs(t, "", "")
 			dataDir := filepath.Join(d.hostHomeDir, "data")
 			makeDirs(t, dataDir, ".")
-			if tt.existingFile != "" {
-				writeTestFile(t, filepath.Join(d.workspaceDir, tt.existingFile), "")
-			}
 			d.answer(t, "").checkGotToBuild(t)
 
-			configPath := filepath.Join(d.workspaceDir, tt.relPath)
+			configPath := filepath.Join(d.workspaceDir, relPath)
 			writeTestFile(t, configPath, "mounts: ['~/data:/data:rw']\n")
 			d.answer(t, "\n").checkStopped(t,
 				fmt.Sprintf("1 new mount detected in %q:\n\n- %q as \"/data\" (read/write)\n\nApprove? [y/N] ", configPath, dataDir)+

@@ -102,13 +102,19 @@ curb reads up to three YAML files. Each one is optional:
 | File | Purpose |
 |---|---|
 | `~/.config/curb.yaml` | Your settings for all projects |
-| `curb.yaml` or `.config/curb.yaml` in the project | Settings to commit and share. If both exist, `curb.yaml` wins. |
-| `curb.local.yaml` next to the project file | Your own settings for the project. Add it to `.gitignore`. It needs a project file. |
+| `curb.yaml` in the project | Settings to commit and share |
+| `curb.local.yaml` in the project | Your own settings for the project. Add it to `.gitignore`. |
+
+The two project files can also sit in `.config/` of the project. curb reads
+`.config/` only if the project directory itself has neither file. So a
+`curb.local.yaml` in the project directory hides a shared `.config/curb.yaml`.
+Put your local file next to the shared file.
 
 A later file wins over an earlier one. The command line wins over all files.
 Mounts are different: the mounts of all files and of the command line add up.
 
-`curb init` writes a commented `curb.yaml` to the current directory.
+`curb init` writes a commented `curb.yaml` to the current directory. It fails if
+one of the project files already exists.
 
 | Key | Value |
 |---|---|

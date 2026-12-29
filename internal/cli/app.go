@@ -187,8 +187,8 @@ func (a *app) runVersionCommand() {
 // runInitCommand runs the init command with opts in the working directory.
 // It writes a new configuration file there. It prints the path of the new file to stderr.
 func (a *app) runInitCommand(opts initOptions) error {
-	if existingPath := config.FindWorkspaceConfig(a.workDir); existingPath != "" {
-		return fmt.Errorf("'%s' already exists: delete it to reinitialize", existingPath)
+	if existingPaths := config.FindWorkspaceConfigs(a.workDir); len(existingPaths) > 0 {
+		return fmt.Errorf("'%s' already exists: delete it to reinitialize", existingPaths[0])
 	}
 	configPath, err := config.CreateWorkspaceConfig(a.workDir, opts.baseImage)
 	if err != nil {

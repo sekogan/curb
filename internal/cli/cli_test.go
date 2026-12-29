@@ -107,8 +107,8 @@ func TestInitCommandLineErrors(t *testing.T) {
 			if got != tt.want {
 				t.Errorf("run(%q) = %+v, want %+v", tt.args, got, tt.want)
 			}
-			if found := config.FindWorkspaceConfig(workDir); found != "" {
-				t.Errorf("init wrote %s", found)
+			if found := config.FindWorkspaceConfigs(workDir); len(found) > 0 {
+				t.Errorf("init wrote %q", found)
 			}
 		})
 	}
@@ -236,8 +236,8 @@ func TestUsageListsRegisteredTools(t *testing.T) {
 		"-h, --help",
 		"(default: node:lts-slim)",
 		"~/.config/curb.yaml",
-		"If the workspace has no curb.yaml, .config/curb.yaml",
-		"Then curb.local.yaml is read from the directory of the\nworkspace file.",
+		"then from curb.yaml and\ncurb.local.yaml in the workspace directory.",
+		"If neither of the two exists\nthere, both are read from .config in the workspace directory instead.",
 		"The files are YAML with the keys base-image, auto-update",
 		"The mounts of all files add up.",
 		"curb asks before it uses a new mount from a workspace file.",

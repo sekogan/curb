@@ -343,8 +343,6 @@ func TestReadLocalConfig(t *testing.T) {
 	t.Parallel()
 	const userText = "base-image: user:1\nmounts: [u]\n"
 	const workspaceText = "base-image: workspace:1\nauto-update: false\nmounts: [w]\n"
-	configDirFile := filepath.Join(".config", FileName)
-	configDirLocalFile := filepath.Join(".config", LocalFileName)
 	tests := []struct {
 		name           string
 		workspaceFiles map[string]string
@@ -363,24 +361,9 @@ func TestReadLocalConfig(t *testing.T) {
 			"workspace:1", false, []string{"u", "w", "l"},
 		},
 		{
-			"next to the file in .config",
-			map[string]string{configDirFile: workspaceText, configDirLocalFile: "base-image: local:1\nmounts: [l]\n"},
-			"local:1", false, []string{"u", "w", "l"},
-		},
-		{
-			"not next to the workspace file",
-			map[string]string{FileName: workspaceText, configDirLocalFile: "base-image: local:1\n"},
-			"workspace:1", false, []string{"u", "w"},
-		},
-		{
-			"not next to the file in .config",
-			map[string]string{configDirFile: workspaceText, LocalFileName: "base-image: local:1\n"},
-			"workspace:1", false, []string{"u", "w"},
-		},
-		{
 			"without a workspace file",
-			map[string]string{LocalFileName: "base-image: local:1\n", configDirLocalFile: "base-image: local:2\n"},
-			"user:1", true, []string{"u"},
+			map[string]string{LocalFileName: "base-image: local:1\nmounts: [l]\n"},
+			"local:1", true, []string{"u", "l"},
 		},
 	}
 	for _, tt := range tests {
@@ -446,19 +429,26 @@ func TestReadErrors(t *testing.T) {
 	}
 }
 
-func TestFindWorkspaceConfig(t *testing.T) {
+func TestFindWorkspaceConfigs(t *testing.T) {
 	t.Parallel()
+	const configDirFile = ".config/" + FileName
+	const configDirLocalFile = ".config/" + LocalFileName
 	tests := []struct {
 		name      string
 		filePaths []string
 		relDirs   []string
-		want      string
+		want      []string
 	}{
-		{"none", nil, nil, ""},
-		{"top", []string{FileName}, nil, FileName},
-		{"config", []string{".config/" + FileName}, nil, ".config/" + FileName},
-		{"both prefers top", []string{FileName, ".config/" + FileName}, nil, FileName},
-		{"top is a dir", []string{".config/" + FileName}, []string{FileName}, ".config/" + FileName},
+		{"none", nil, nil, nil},
+		{"top", []string{FileName}, nil, []string{FileName}},
+		{"top local", []string{LocalFileName}, nil, []string{LocalFileName}},
+		{"top both", []string{FileName, LocalFileName}, nil, []string{FileName, LocalFileName}},
+		{"config", []string{configDirFile}, nil, []string{configDirFile}},
+		{"config local", []string{configDirLocalFile}, nil, []string{configDirLocalFile}},
+		{"config both", []string{configDirFile, configDirLocalFile}, nil, []string{configDirFile, configDirLocalFile}},
+		{"top hides config", []string{FileName, configDirFile, configDirLocalFile}, nil, []string{FileName}},
+		{"top local hides config", []string{LocalFileName, configDirFile, configDirLocalFile}, nil, []string{LocalFileName}},
+		{"top holds dirs", []string{configDirFile}, []string{FileName, LocalFileName}, []string{configDirFile}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -468,11 +458,11 @@ func TestFindWorkspaceConfig(t *testing.T) {
 				writeFile(t, filepath.Join(workspaceDir, f), "")
 			}
 			makeDirs(t, workspaceDir, tt.relDirs...)
-			want := ""
-			if tt.want != "" {
-				want = filepath.Join(workspaceDir, tt.want)
+			var want []string
+			for _, relPath := range tt.want {
+				want = append(want, filepath.Join(workspaceDir, relPath))
 			}
-			if got := FindWorkspaceConfig(workspaceDir); got != want {
+			if got := FindWorkspaceConfigs(workspaceDir); !slices.Equal(got, want) {
 				t.Fatalf("got %q, want %q", got, want)
 			}
 		})
