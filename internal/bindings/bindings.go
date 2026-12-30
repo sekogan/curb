@@ -29,6 +29,18 @@ var gitHomePaths = []struct {
 	{".config/git", isDir},
 }
 
+// Disabled names the optional parts of a run that are off. The zero value leaves all parts on.
+type Disabled struct {
+	// SSHAgent is the socket of the SSH agent and SSH_AUTH_SOCK.
+	SSHAgent bool
+	// GitConfig is the git configuration of the host user and of the host.
+	GitConfig bool
+	// Editor is the variable EDITOR of the host.
+	Editor bool
+	// Sudo is the use of sudo in the container.
+	Sudo bool
+}
+
 // Config holds what the bindings of one tool run depend on.
 type Config struct {
 	// ContainerHomeDir is the home of the container user.
@@ -47,6 +59,8 @@ type Config struct {
 	// Getenv returns the value of the host environment variable with the given name.
 	// It returns "" when the variable is not set.
 	Getenv func(string) string
+	// Disabled are the parts of the run that are off.
+	Disabled Disabled
 }
 
 // Bindings are the bindings between the host and the container of one tool run.
@@ -65,8 +79,11 @@ func New(cfg Config) *Bindings {
 }
 
 // ProtectedPaths returns the container paths of the bindings that a user
-// mount must not hide.
+// mount must not hide. A disabled git configuration has no protected paths.
 func (b *Bindings) ProtectedPaths() []string {
+	if b.cfg.Disabled.GitConfig {
+		return nil
+	}
 	var paths []string
 	for _, g := range gitHomePaths {
 		paths = append(paths, path.Join(b.cfg.ContainerHomeDir, g.path))
@@ -76,6 +93,7 @@ func (b *Bindings) ProtectedPaths() []string {
 
 // HomeMounts returns the mounts of paths in the host home.
 // They are the paths that the tool needs, read-write, and then the git paths that exist now, read-only.
+// A disabled git configuration adds no git paths.
 // The host paths are physical. A path that the tool needs may be missing.
 // It returns an error when it cannot follow one of the paths or podman cannot mount one of them.
 func (b *Bindings) HomeMounts() ([]mount.Mount, error) {
@@ -86,6 +104,9 @@ func (b *Bindings) HomeMounts() ([]mount.Mount, error) {
 			return nil, err
 		}
 		mounts = append(mounts, m)
+	}
+	if b.cfg.Disabled.GitConfig {
+		return mounts, nil
 	}
 	for _, g := range gitHomePaths {
 		if !g.exists(b.hostHomePath(g.path)) {
@@ -121,25 +142,26 @@ func findOptionalHostFiles(etcGitconfigPath, sshAgentSocketPath string) optional
 }
 
 // runOptions returns the podman run of image with homeMounts and the tool arguments toolArgs.
-// files are the optional host files that exist.
+// files are the optional host files that exist. A disabled part does not use its file.
 func (b *Bindings) runOptions(image string, homeMounts []mount.Mount, toolArgs []string, files optionalHostFiles) podman.RunOptions {
 	r := podman.RunOptions{
-		Image:   image,
-		WorkDir: b.cfg.WorkspaceDir,
-		Args:    toolArgs,
+		Image:           image,
+		WorkDir:         b.cfg.WorkspaceDir,
+		Args:            toolArgs,
+		NoNewPrivileges: b.cfg.Disabled.Sudo,
 	}
 	r.Mounts = append(r.Mounts, mount.Mount{HostPath: b.cfg.WorkspaceDir, ContainerPath: b.cfg.WorkspaceDir, RW: true, Relabel: true})
 	r.Mounts = append(r.Mounts, b.cfg.Mounts...)
 	r.Mounts = append(r.Mounts, homeMounts...)
-	if files.etcGitconfigPath != "" {
+	if files.etcGitconfigPath != "" && !b.cfg.Disabled.GitConfig {
 		r.Mounts = append(r.Mounts, mount.Mount{HostPath: files.etcGitconfigPath, ContainerPath: etcGitconfigPath})
 	}
-	if files.sshAgentSocketPath != "" {
+	if files.sshAgentSocketPath != "" && !b.cfg.Disabled.SSHAgent {
 		r.Mounts = append(r.Mounts, mount.Mount{HostPath: files.sshAgentSocketPath, ContainerPath: sshAgentContainerPath, RW: true})
 		r.Env = append(r.Env, "SSH_AUTH_SOCK="+sshAgentContainerPath)
 		r.NoLabel = true
 	}
-	if editor := b.cfg.Getenv("EDITOR"); editor != "" {
+	if editor := b.cfg.Getenv("EDITOR"); editor != "" && !b.cfg.Disabled.Editor {
 		r.Env = append(r.Env, "EDITOR="+editor)
 	}
 	r.Env = append(r.Env, terminalEnvNames...)

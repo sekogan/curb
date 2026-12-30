@@ -81,6 +81,32 @@ func TestPodmanGetsVariablesOfTheCommandLine(t *testing.T) {
 	}
 }
 
+func TestPodmanGetsNoDisabledParts(t *testing.T) {
+	t.Parallel()
+	h := newHostTree(t, "home/me/app/", "home/me/.gitconfig", "home/me/.config/git/", "home/me/agent.gitconfig")
+	args := h.startToRun(t, "home/me/app", newFakePodman(t, ""),
+		"-o", "no-git-config,no-sudo", "-m", h.path("home/me/agent.gitconfig")+":/home/dev/.gitconfig")
+	wantMounts := []string{
+		h.expand("{root}/home/me/app:{root}/home/me/app:z"),
+		h.expand("{root}/home/me/agent.gitconfig:/home/dev/.gitconfig:ro,z"),
+		h.expand("{root}/home/me/.demo:/home/dev/.demo:z"),
+	}
+	if got := optionValues(args, "-v"); !slices.Equal(got, wantMounts) {
+		t.Errorf("podman run got the mounts %q, want %q", got, wantMounts)
+	}
+	if got, want := optionValues(args, "--security-opt"), []string{"no-new-privileges"}; !slices.Equal(got, want) {
+		t.Errorf("podman run got the security options %q, want %q", got, want)
+	}
+}
+
+func TestMountOverGitConfigNeedsTheOption(t *testing.T) {
+	t.Parallel()
+	h := newHostTree(t, "home/me/agent.gitconfig")
+	mountArgs := []string{"-m", "{root}/home/me/agent.gitconfig:/home/dev/.gitconfig"}
+	h.start(t, mountArgs...).checkStopped(t, h.logged(`cannot mount "{root}/home/me/agent.gitconfig" at "/home/dev/.gitconfig": "/home/dev/.gitconfig" is a protected path`))
+	h.start(t, append(mountArgs, "-o", "no-git-config")...).checkGotToBuild(t)
+}
+
 func TestLinkThatChangesDuringTheBuildHasNoEffect(t *testing.T) {
 	t.Parallel()
 	h := newHostTree(t, "home/me/app/", "home/me/a/", "home/me/b/", "home/me/data -> a", "home/me/.demo -> a",

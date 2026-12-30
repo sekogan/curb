@@ -63,6 +63,7 @@ type options struct {
 	autoUpdate   bool
 	mounts       []mount.Mount
 	env          []string
+	disabled     bindings.Disabled
 	rebuildLevel imagebuilder.RebuildLevel
 	noRun        bool
 	args         []string
@@ -230,6 +231,7 @@ func (a *app) runToolCommand(opts toolOptions) error {
 		Env:               o.env,
 		RequiredHomePaths: t.RequiredPaths(),
 		Getenv:            a.getenv,
+		Disabled:          o.disabled,
 	})
 	protectedPaths := append(b.ProtectedPaths(), joinPaths(containerHomeDir, t.ProtectedPaths())...)
 	if err := mount.CheckMounts(o.mounts, o.workspaceDir, protectedPaths); err != nil {
@@ -331,6 +333,7 @@ func mergeOptions(opts toolOptions, workspaceConfig config.Config) options {
 		autoUpdate:   workspaceConfig.AutoUpdate,
 		mounts:       slices.Concat(workspaceConfig.Mounts, opts.mounts),
 		env:          opts.env,
+		disabled:     opts.disabled,
 		rebuildLevel: opts.rebuildLevel,
 		noRun:        opts.noRun,
 		args:         opts.args,

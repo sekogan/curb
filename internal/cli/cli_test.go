@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/sekogan/curb/internal/bindings"
 	"github.com/sekogan/curb/internal/config"
 	"github.com/sekogan/curb/internal/imagebuilder"
 	"github.com/sekogan/curb/internal/mount"
@@ -147,6 +148,10 @@ func TestParseToolOptionsValues(t *testing.T) {
 		{"variables in order", []string{"-e", "B=1", "--env", "A=2", "-e", "C"}, toolOptions{workspaceDir: startDir, env: []string{"B=1", "A=2", "C"}}},
 		{"repeated variable", []string{"-e", "A=1", "-e", "A", "-e", "A=1"}, toolOptions{workspaceDir: startDir, env: []string{"A=1", "A", "A=1"}}},
 		{"variable values", []string{"-e", "A=", "-e", "B=x=y", "-e", "C=*", "-e", "D*=x"}, toolOptions{workspaceDir: startDir, env: []string{"A=", "B=x=y", "C=*", "D*=x"}}},
+		{"parts off", []string{"-o", "no-ssh-agent,no-git-config", "--option", "no-editor", "-o", "no-sudo"}, toolOptions{workspaceDir: startDir, disabled: bindings.Disabled{SSHAgent: true, GitConfig: true, Editor: true, Sudo: true}}},
+		{"parts on", []string{"-o", "ssh-agent,git-config,editor,sudo"}, toolOptions{workspaceDir: startDir}},
+		{"later part wins in a list", []string{"-o", "no-sudo,sudo,editor,no-editor"}, toolOptions{workspaceDir: startDir, disabled: bindings.Disabled{Editor: true}}},
+		{"later part wins across options", []string{"-o", "no-sudo,editor", "-o", "sudo,no-editor"}, toolOptions{workspaceDir: startDir, disabled: bindings.Disabled{Editor: true}}},
 		{"rebuild alone", []string{"--rebuild"}, toolOptions{workspaceDir: startDir, rebuildLevel: imagebuilder.RebuildTool}},
 		{"rebuild curb", []string{"--rebuild=curb"}, toolOptions{workspaceDir: startDir, rebuildLevel: imagebuilder.RebuildCommon}},
 		{"rebuild base", []string{"--rebuild=base"}, toolOptions{workspaceDir: startDir, rebuildLevel: imagebuilder.RebuildBase}},
@@ -209,6 +214,57 @@ func TestParseToolOptionsDirectoryErrors(t *testing.T) {
 	}
 }
 
+func TestParseToolOptionsSwitchErrors(t *testing.T) {
+	t.Parallel()
+	const expected = " for --option: expected NAME or no-NAME with NAME one of ssh-agent, git-config, editor, sudo"
+	tests := []struct {
+		name    string
+		args    []string
+		wantMsg string
+	}{
+		{"missing", []string{"-o"}, "--option requires an argument"},
+		{"empty", []string{"--option", ""}, "--option requires an argument"},
+		{"unknown", []string{"-o", "foo"}, "unknown name 'foo'" + expected},
+		{"unknown after a known one", []string{"-o", "sudo,no-foo"}, "unknown name 'no-foo'" + expected},
+		{"unknown with a value", []string{"-o", "foo=1"}, "unknown name 'foo'" + expected},
+		{"double no", []string{"-o", "no-no-sudo"}, "unknown name 'no-no-sudo'" + expected},
+		{"no without a dash", []string{"-o", "nosudo"}, "unknown name 'nosudo'" + expected},
+		{"upper case", []string{"-o", "SUDO"}, "unknown name 'SUDO'" + expected},
+		{"space in the list", []string{"-o", "sudo, editor"}, "unknown name ' editor'" + expected},
+		{"empty first item", []string{"-o", ",sudo"}, "--option does not accept an empty name"},
+		{"empty middle item", []string{"-o", "sudo,,editor"}, "--option does not accept an empty name"},
+		{"empty last item", []string{"-o", "sudo,"}, "--option does not accept an empty name"},
+		{"value", []string{"-o", "sudo=1"}, "--option sudo does not accept a value"},
+		{"empty value", []string{"-o", "no-sudo="}, "--option no-sudo does not accept a value"},
+		{"another option in place of the list", []string{"-o", "--no-run"}, "--option does not accept a name that starts with '-'"},
+		{"list after an equals sign", []string{"--option=no-sudo"}, "--option requires a space before the name"},
+		{"list without a space", []string{"-ono-sudo"}, "--option requires a space before the name"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			args := append([]string{"demo"}, tt.args...)
+			_, err := parseCommandLine(args, t.TempDir(), []string{"demo"})
+			if err == nil || err.Error() != tt.wantMsg {
+				t.Fatalf("parseCommandLine(%q) error = %v, want %q", args, err, tt.wantMsg)
+			}
+			if _, ok := errors.AsType[usageError](err); !ok {
+				t.Errorf("error %v is not a usage error", err)
+			}
+		})
+	}
+}
+
+func TestUsageListsSwitches(t *testing.T) {
+	t.Parallel()
+	usage := usageText(t)
+	for _, s := range commonSwitches {
+		if !strings.Contains(usage, "\n                               "+s.name+" ") {
+			t.Errorf("usage text lacks the switch %q", s.name)
+		}
+	}
+}
+
 func TestParseRebuildLevel(t *testing.T) {
 	t.Parallel()
 	for name, want := range map[string]imagebuilder.RebuildLevel{"": imagebuilder.NoRebuild, "tool": imagebuilder.RebuildTool, "curb": imagebuilder.RebuildCommon, "base": imagebuilder.RebuildBase} {
@@ -234,6 +290,7 @@ func TestUsageListsRegisteredTools(t *testing.T) {
 		"-b, --base-image IMAGE",
 		"-m, --mount SPEC",
 		"-e, --env NAME[=VALUE]",
+		"-o, --option LIST",
 		"--rebuild[=LEVEL]",
 		"--no-run",
 		"--no-auto-update",

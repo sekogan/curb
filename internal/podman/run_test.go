@@ -50,6 +50,19 @@ func TestRunArgs(t *testing.T) {
 				"curb2-claude:x", "--resume", "x y",
 			},
 		},
+		{
+			name: "no new privileges",
+			opts: RunOptions{Image: "img", NoNewPrivileges: true},
+			want: []string{"run", "--rm", "--init", "--interactive", "--tty", "--userns=keep-id", "--security-opt", "no-new-privileges", "img"},
+		},
+		{
+			name: "no new privileges without labels",
+			opts: RunOptions{Image: "img", Args: []string{"x"}, NoLabel: true, NoNewPrivileges: true},
+			want: []string{
+				"run", "--rm", "--init", "--interactive", "--tty", "--userns=keep-id",
+				"--security-opt", "label=disable", "--security-opt", "no-new-privileges", "img", "x",
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -41,7 +41,7 @@ curb does not protect what the agent can reach:
   files.
 - **Your read-write mounts.**
 - **Remote systems.** The network is open. If `SSH_AUTH_SOCK` is set, the agent
-  can use your SSH agent, for example to push.
+  can use your SSH agent, for example to push. `-o no-ssh-agent` prevents this.
 
 A change in these places can take effect on the host later. Git hooks and hooks
 of Claude Code are examples.
@@ -78,6 +78,7 @@ curb claude -m ~/datasets                   # add a read-only mount
 curb claude -m /srv/cache:/cache:rw         # add a read-write mount at /cache
 curb claude -e NODE_ENV=test                # set a variable in the container
 curb claude -e API_TOKEN                    # copy a variable from the host
+curb claude -o no-ssh-agent,no-sudo         # turn parts of the container off
 curb claude -- --model claude-opus-4-6      # pass arguments to the agent
 ```
 
@@ -88,6 +89,28 @@ list. Use `-e NAME` for a secret. It keeps the value out of the list.
 
 curb already passes your SSH agent to the container. Do not pass `SSH_AUTH_SOCK`
 with `-e`. The host path does not exist in the container.
+
+`-o` turns parts of the container on and off. All parts are on by default:
+
+| Name | Part |
+|---|---|
+| `ssh-agent` | The SSH agent of the host |
+| `git-config` | Your git configuration and `/etc/gitconfig` of the host |
+| `editor` | The variable `EDITOR` of the host |
+| `sudo` | The use of `sudo` in the container |
+
+`NAME` turns a part on and `no-NAME` turns it off. Separate names with commas or
+repeat `-o`. The last one wins. curb skips a part that the host lacks. The
+configuration files have no such setting.
+
+With `no-git-config` you can mount another git configuration in its place:
+
+```sh
+curb claude -o no-git-config -m ~/agent.gitconfig:/home/$USER/.gitconfig
+```
+
+`no-sudo` blocks every program that gains rights through setuid or file
+capabilities.
 
 The first start builds an image and takes a while. Later starts reuse it.
 

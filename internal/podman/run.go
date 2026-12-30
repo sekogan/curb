@@ -11,12 +11,14 @@ import (
 
 // RunOptions describe one interactive podman run. Mounts holds every mount,
 // the workspace included. WorkDir only sets the start directory. podman adds
-// no mount on its own.
+// no mount on its own. NoNewPrivileges stops programs such as sudo from
+// gaining rights.
 type RunOptions struct {
-	Image, WorkDir string
-	Mounts         []mount.Mount
-	Env, Args      []string
-	NoLabel        bool
+	Image, WorkDir  string
+	Mounts          []mount.Mount
+	Env, Args       []string
+	NoLabel         bool
+	NoNewPrivileges bool
 }
 
 // ExecRun replaces the process with podman run. It returns only on failure.
@@ -41,6 +43,9 @@ func runArgs(o RunOptions) []string {
 	}
 	if o.NoLabel {
 		args = append(args, "--security-opt", "label=disable")
+	}
+	if o.NoNewPrivileges {
+		args = append(args, "--security-opt", "no-new-privileges")
 	}
 	args = append(args, o.Image)
 	return append(args, o.Args...)

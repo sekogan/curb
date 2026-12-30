@@ -78,6 +78,50 @@ func TestRunOptionsFull(t *testing.T) {
 	}
 }
 
+func TestRunOptionsWithDisabledParts(t *testing.T) {
+	t.Parallel()
+	workspace := mount.Mount{HostPath: "/work", ContainerPath: "/work", RW: true, Relabel: true}
+	gitconfig := mount.Mount{HostPath: "/etc/gitconfig", ContainerPath: "/etc/gitconfig"}
+	agent := mount.Mount{HostPath: "/tmp/agent.sock", ContainerPath: "/run/ssh-agent.sock", RW: true}
+	const agentEnv, editorEnv = "SSH_AUTH_SOCK=/run/ssh-agent.sock", "EDITOR=vim"
+	tests := []struct {
+		name     string
+		disabled Disabled
+		mounts   []mount.Mount
+		env      []string
+	}{
+		{"none", Disabled{}, []mount.Mount{workspace, gitconfig, agent}, []string{agentEnv, editorEnv}},
+		{"SSH agent", Disabled{SSHAgent: true}, []mount.Mount{workspace, gitconfig}, []string{editorEnv}},
+		{"git configuration", Disabled{GitConfig: true}, []mount.Mount{workspace, agent}, []string{agentEnv, editorEnv}},
+		{"editor", Disabled{Editor: true}, []mount.Mount{workspace, gitconfig, agent}, []string{agentEnv}},
+		{"sudo", Disabled{Sudo: true}, []mount.Mount{workspace, gitconfig, agent}, []string{agentEnv, editorEnv}},
+		{"all", Disabled{SSHAgent: true, GitConfig: true, Editor: true, Sudo: true}, []mount.Mount{workspace}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			b := New(Config{
+				WorkspaceDir: "/work",
+				Env:          []string{"EDITOR=nano"},
+				Getenv:       envOf(map[string]string{"EDITOR": "vim"}),
+				Disabled:     tt.disabled,
+			})
+			got := b.runOptions("img", nil, nil, optionalHostFiles{etcGitconfigPath: "/etc/gitconfig", sshAgentSocketPath: "/tmp/agent.sock"})
+			want := podman.RunOptions{
+				Image:           "img",
+				WorkDir:         "/work",
+				Mounts:          tt.mounts,
+				Env:             append(append(tt.env, terminalEnvNames...), "EDITOR=nano"),
+				NoLabel:         !tt.disabled.SSHAgent,
+				NoNewPrivileges: tt.disabled.Sudo,
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("runOptions =\n%+v\nwant\n%+v", got, want)
+			}
+		})
+	}
+}
+
 func TestRunOptionsSkipsEmptyEditor(t *testing.T) {
 	t.Parallel()
 	got := New(Config{WorkspaceDir: "/work", Getenv: envOf(map[string]string{"EDITOR": ""})}).runOptions("img", nil, nil, optionalHostFiles{})
@@ -105,6 +149,21 @@ func TestProtectedPaths(t *testing.T) {
 	want := []string{"/home/dev/.gitconfig", "/home/dev/.config/git"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ProtectedPaths = %q, want %q", got, want)
+	}
+}
+
+func TestDisabledGitConfigHasNoHomePaths(t *testing.T) {
+	t.Parallel()
+	hostHomeDir := physicalTempDir(t)
+	writeFile(t, filepath.Join(hostHomeDir, ".gitconfig"))
+	makeDir(t, filepath.Join(hostHomeDir, ".config", "git"))
+	b := New(Config{ContainerHomeDir: "/home/dev", HostHomeDir: hostHomeDir, RequiredHomePaths: []string{".tool"}, Disabled: Disabled{GitConfig: true}})
+	want := []mount.Mount{{HostPath: hostHomeDir + "/.tool", ContainerPath: "/home/dev/.tool", RW: true, Relabel: true}}
+	if got := mustFindHomeMounts(t, b); !reflect.DeepEqual(got, want) {
+		t.Errorf("HomeMounts = %+v, want %+v", got, want)
+	}
+	if got := b.ProtectedPaths(); len(got) > 0 {
+		t.Errorf("ProtectedPaths = %q, want none", got)
 	}
 }
 

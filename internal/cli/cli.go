@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/sekogan/curb/internal/bindings"
 	"github.com/sekogan/curb/internal/config"
 	"github.com/sekogan/curb/internal/imagebuilder"
 	"github.com/sekogan/curb/internal/mount"
@@ -56,6 +57,7 @@ type toolOptions struct {
 	baseImage    string
 	mounts       []mount.Mount
 	env          []string
+	disabled     bindings.Disabled
 	rebuildLevel imagebuilder.RebuildLevel
 	noRun        bool
 	noAutoUpdate bool
@@ -156,6 +158,14 @@ loop:
 				return cliOptions{}, err
 			}
 			o.env = append(o.env, value)
+		case "--option":
+			value, err := takeOptionValue(args, &i)
+			if err == nil {
+				err = applySwitches(value, &o.disabled)
+			}
+			if err != nil {
+				return cliOptions{}, err
+			}
 		case "--rebuild":
 			level = "tool"
 		case "--no-run":
@@ -175,6 +185,9 @@ loop:
 			}
 			if strings.HasPrefix(arg, "--env=") || strings.HasPrefix(arg, "-e") {
 				return cliOptions{}, usageError("--env requires a space before the variable")
+			}
+			if strings.HasPrefix(arg, "--option=") || strings.HasPrefix(arg, "-o") {
+				return cliOptions{}, usageError("--option requires a space before the name")
 			}
 			if strings.HasPrefix(arg, "-") {
 				return cliOptions{}, usageError("unknown option: " + arg)
@@ -214,6 +227,8 @@ func longOptionName(option string) string {
 		return "--mount"
 	case "-e":
 		return "--env"
+	case "-o":
+		return "--option"
 	case "-h":
 		return "--help"
 	}
@@ -246,6 +261,52 @@ func checkEnvSpec(spec string) error {
 		return usageError("--env does not accept a name that ends in '*': name each variable")
 	}
 	return nil
+}
+
+// commonSwitches are the switches of --option that every tool has.
+// disabled returns the field that holds the state of the switch.
+var commonSwitches = []struct {
+	name     string
+	disabled func(*bindings.Disabled) *bool
+}{
+	{"ssh-agent", func(d *bindings.Disabled) *bool { return &d.SSHAgent }},
+	{"git-config", func(d *bindings.Disabled) *bool { return &d.GitConfig }},
+	{"editor", func(d *bindings.Disabled) *bool { return &d.Editor }},
+	{"sudo", func(d *bindings.Disabled) *bool { return &d.Sudo }},
+}
+
+// applySwitches applies list, a comma-separated value of --option, to disabled in order.
+// The item NAME turns a switch on. The item no-NAME turns it off.
+// An empty item, an unknown name and a switch with a value are usage errors.
+func applySwitches(list string, disabled *bindings.Disabled) error {
+	for item := range strings.SplitSeq(list, ",") {
+		if err := applySwitch(item, disabled); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func applySwitch(item string, disabled *bindings.Disabled) error {
+	if item == "" {
+		return usageError("--option does not accept an empty name")
+	}
+	if strings.HasPrefix(item, "-") {
+		return usageError("--option does not accept a name that starts with '-'")
+	}
+	name, _, hasValue := strings.Cut(item, "=")
+	names := make([]string, 0, len(commonSwitches))
+	for _, s := range commonSwitches {
+		if name == s.name || name == "no-"+s.name {
+			if hasValue {
+				return usageError(fmt.Sprintf("--option %s does not accept a value", name))
+			}
+			*s.disabled(disabled) = name != s.name
+			return nil
+		}
+		names = append(names, s.name)
+	}
+	return usageError(fmt.Sprintf("unknown name '%s' for --option: expected NAME or no-NAME with NAME one of %s", name, strings.Join(names, ", ")))
 }
 
 // joinExistingDir joins optionDir to baseDir. The result must be an existing directory.
@@ -339,6 +400,15 @@ Options:
                              repeated. The last value of a name wins, also
                              over a value that curb sets. Other users of the
                              host may see VALUE in the process list.
+  -o, --option LIST          Turn parts of the container on or off. LIST is
+                             a comma-separated list. NAME turns a part on and
+                             no-NAME turns it off. All parts are on by
+                             default. May be repeated. The last one wins.
+                             A part that the host lacks is skipped.
+                               ssh-agent   the SSH agent of the host
+                               git-config  the git configuration of the host
+                               editor      the variable EDITOR of the host
+                               sudo        the use of sudo in the container
   --rebuild[=LEVEL]          Rebuild the image without cache, from LEVEL up:
                                tool  the tool only (default)
                                curb  everything curb adds to the base image
