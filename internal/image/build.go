@@ -78,8 +78,7 @@ type ToolImage struct {
 // curb2-x:uid-1000-node-lts-slim.wsbaampr7y5iau2p.
 //
 // A tool Dockerfile gets three build arguments. They are COMMON_IMAGE and
-// USER_NAME and TOOL_VERSION. These are curb names, not tool names. The
-// Dockerfile sets its own ENTRYPOINT.
+// USER_NAME and TOOL_VERSION. These are curb names, not tool names.
 func NewToolImage(common CommonBaseImage, tool, dockerfile string) ToolImage {
 	return ToolImage{
 		image: image{

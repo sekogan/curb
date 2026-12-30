@@ -285,7 +285,9 @@ func (a *app) runToolCommand(opts toolOptions) error {
 		return err
 	}
 	a.log.Printf("starting %s...", t.Name())
-	return podman.CLI{BinPath: podmanPath}.ExecRun(b.RunOptions(builder.ToolImageName(), homeMounts, o.args))
+	runOptions := b.RunOptions(builder.ToolImageName(), homeMounts, o.args)
+	runOptions.Entrypoint = t.Name()
+	return podman.CLI{BinPath: podmanPath}.ExecRun(runOptions)
 }
 
 // hostHomeDir returns the home directory that $HOME names. It must be an absolute path.

@@ -11,10 +11,12 @@ import (
 
 // RunOptions describe one interactive podman run. Mounts holds every mount,
 // the workspace included. WorkDir only sets the start directory. podman adds
-// no mount on its own. NoNewPrivileges stops programs such as sudo from
-// gaining rights.
+// no mount on its own. Entrypoint is the program to start. It replaces the
+// ENTRYPOINT of the image unless it is empty. NoNewPrivileges stops programs
+// such as sudo from gaining rights.
 type RunOptions struct {
 	Image, WorkDir  string
+	Entrypoint      string
 	Mounts          []mount.Mount
 	Env, Args       []string
 	NoLabel         bool
@@ -46,6 +48,9 @@ func runArgs(o RunOptions) []string {
 	}
 	if o.NoNewPrivileges {
 		args = append(args, "--security-opt", "no-new-privileges")
+	}
+	if o.Entrypoint != "" {
+		args = append(args, "--entrypoint", o.Entrypoint)
 	}
 	args = append(args, o.Image)
 	return append(args, o.Args...)

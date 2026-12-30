@@ -51,6 +51,11 @@ func TestRunArgs(t *testing.T) {
 			},
 		},
 		{
+			name: "entrypoint",
+			opts: RunOptions{Image: "img", Entrypoint: "x", Args: []string{"-p"}},
+			want: []string{"run", "--rm", "--init", "--interactive", "--tty", "--userns=keep-id", "--entrypoint", "x", "img", "-p"},
+		},
+		{
 			name: "no new privileges",
 			opts: RunOptions{Image: "img", NoNewPrivileges: true},
 			want: []string{"run", "--rm", "--init", "--interactive", "--tty", "--userns=keep-id", "--security-opt", "no-new-privileges", "img"},

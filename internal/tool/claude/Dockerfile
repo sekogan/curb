@@ -14,5 +14,3 @@ RUN curl -fsSL https://claude.ai/install.sh | bash -s ${TOOL_VERSION}
 
 ENV CLAUDE_CODE_DISABLE_AGENT_VIEW=1
 ENV DISABLE_UPDATES=1
-
-ENTRYPOINT ["claude", "--dangerously-skip-permissions"]

@@ -29,8 +29,9 @@ curb supports [Claude Code](https://claude.ai/code) and
 curb is not a jail. It is like a shooting range. Rules and physical barriers
 make a dangerous activity safe for visitors who follow the rules.
 
-Agents run without confirmation prompts. curb starts Claude Code with
-`--dangerously-skip-permissions` and Copilot CLI with `--yolo`.
+curb starts each agent with its normal permission checks. You can
+[turn them off](#permission-checks). Then the agent does most things without
+asking you.
 
 curb does not protect what the agent can reach:
 
@@ -125,6 +126,39 @@ In the container:
 Ctrl+Z stops the agent, and the terminal cannot resume it. Run
 `podman kill --signal CONT <container>` in another terminal. `podman ps` shows
 the name.
+
+### Permission checks
+
+The agent asks before risky actions, as on the host. An answer such as "don't
+ask again" can also apply to later sessions on the host. Allow only what you
+would allow there.
+
+Pass the flag of the agent after `--` to turn these checks off:
+
+```sh
+curb claude -- --dangerously-skip-permissions
+curb copilot -- --yolo
+```
+
+Before version 3.0.0 curb passed these flags itself. Add them to your commands
+to keep the old behavior. An alias saves typing:
+
+```sh
+alias yolo='curb claude -- --dangerously-skip-permissions'
+```
+
+Words after this alias go to the agent and not to curb.
+
+Claude Code still asks before dangerous `rm` commands, such as `rm -rf ~`. A
+variable together with the flag removes these prompts too:
+
+```sh
+curb claude -e CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1 -- --dangerously-skip-permissions
+```
+
+This needs Claude Code 2.1.311 or later. A dangerous `rm` can then delete your
+project, your read-write mounts and the content of `~/.claude`. This includes
+your login, your settings and the sessions of all projects.
 
 ## Configuration
 

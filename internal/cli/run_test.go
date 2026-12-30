@@ -81,6 +81,15 @@ func TestPodmanGetsVariablesOfTheCommandLine(t *testing.T) {
 	}
 }
 
+func TestPodmanStartsTheToolWithoutExtraFlags(t *testing.T) {
+	t.Parallel()
+	h := newHostTree(t, "home/me/app/")
+	args := h.startToRun(t, "home/me/app", newFakePodman(t, ""))
+	if got, want := optionValues(args, "--entrypoint"), []string{"demo"}; !slices.Equal(got, want) {
+		t.Errorf("podman run got the entrypoints %q, want %q", got, want)
+	}
+}
+
 func TestPodmanGetsNoDisabledParts(t *testing.T) {
 	t.Parallel()
 	h := newHostTree(t, "home/me/app/", "home/me/.gitconfig", "home/me/.config/git/", "home/me/agent.gitconfig")

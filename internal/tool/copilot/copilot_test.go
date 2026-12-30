@@ -1,10 +1,6 @@
 package copilot
 
-import (
-	"slices"
-	"strings"
-	"testing"
-)
+import "testing"
 
 func TestParseLatestVersion(t *testing.T) {
 	t.Parallel()
@@ -37,18 +33,6 @@ func TestParseLatestVersion(t *testing.T) {
 	for _, body := range invalid {
 		if got, err := parseLatestVersion([]byte(body)); err == nil {
 			t.Errorf("parseLatestVersion(%q) = %q, want an error", body, got)
-		}
-	}
-}
-
-func TestDockerfile(t *testing.T) {
-	t.Parallel()
-	lines := strings.Split(dockerfile, "\n")
-	for _, want := range []string{
-		`ENTRYPOINT ["copilot", "--yolo"]`,
-	} {
-		if !slices.Contains(lines, want) {
-			t.Errorf("Dockerfile has no line %q", want)
 		}
 	}
 }

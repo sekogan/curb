@@ -39,7 +39,6 @@ func TestDockerfile(t *testing.T) {
 	lines := strings.Split(dockerfile, "\n")
 	for _, want := range []string{
 		`ENV PATH="/home/${USER_NAME}/.local/bin:${PATH}"`,
-		`ENTRYPOINT ["claude", "--dangerously-skip-permissions"]`,
 	} {
 		if !slices.Contains(lines, want) {
 			t.Errorf("Dockerfile has no line %q", want)

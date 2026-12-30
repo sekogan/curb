@@ -18,6 +18,7 @@ type RequiredFile struct {
 // Spec is what a tool package states about its tool. Its home paths are relative to the home.
 type Spec struct {
 	// Name is the tool name on the command line.
+	// It is also the program that the container starts.
 	Name string
 	// Dockerfile is the Dockerfile of the tool image.
 	Dockerfile string
