@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sekogan/curb/internal/mount"
 )
 
 func TestParseLatestVersion(t *testing.T) {
@@ -41,6 +43,37 @@ func TestDockerfile(t *testing.T) {
 	} {
 		if !slices.Contains(lines, want) {
 			t.Errorf("Dockerfile has no line %q", want)
+		}
+	}
+}
+
+func TestImagePathsProtectOnlyClaude(t *testing.T) {
+	t.Parallel()
+	var protectedPaths []string
+	for _, path := range Spec().ImagePaths {
+		protectedPaths = append(protectedPaths, "/home/dev/"+path)
+	}
+	tests := []struct {
+		containerPath string
+		wantErr       bool
+	}{
+		{"/home/dev/.local", true},
+		{"/home/dev/.local/bin", true},
+		{"/home/dev/.local/bin/claude", true},
+		{"/home/dev/.local/share", true},
+		{"/home/dev/.local/share/claude/versions", true},
+		{"/home/dev/.local/state", true},
+		{"/home/dev/.local/state/claude/locks", true},
+		{"/home/dev/.local/bin/other", false},
+		{"/home/dev/.local/share/other", false},
+		{"/home/dev/.local/share/claude-other", false},
+		{"/home/dev/.local/state/other", false},
+	}
+	for _, tt := range tests {
+		m := mount.Mount{HostPath: "/data", ContainerPath: tt.containerPath, Relabel: true}
+		err := mount.CheckMounts([]mount.Mount{m}, "/work", protectedPaths)
+		if (err != nil) != tt.wantErr {
+			t.Errorf("CheckMounts(%q) error = %v, want an error: %t", tt.containerPath, err, tt.wantErr)
 		}
 	}
 }

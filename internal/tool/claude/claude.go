@@ -26,7 +26,7 @@ func Spec() tool.Spec {
 		Dockerfile:         dockerfile,
 		RequiredFiles:      []tool.RequiredFile{{Path: ".claude.json", InitialContent: "{}"}},
 		RequiredDirs:       []string{".claude"},
-		ImagePaths:         []string{".local"},
+		ImagePaths:         []string{".local/bin/claude", ".local/share/claude", ".local/state/claude"},
 		LatestVersionURL:   latestVersionURL,
 		ParseLatestVersion: parseLatestVersion,
 	}
