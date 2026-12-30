@@ -39,6 +39,9 @@ type Config struct {
 	WorkspaceDir string
 	// Mounts are the user mounts in order.
 	Mounts []mount.Mount
+	// Env are the user variables of the container in order. Each one is NAME or NAME=VALUE.
+	// NAME alone copies the variable from the host. A user variable wins over one that curb sets.
+	Env []string
 	// RequiredHomePaths are the home paths that the tool needs from the host. They are relative to the home.
 	RequiredHomePaths []string
 	// Getenv returns the value of the host environment variable with the given name.
@@ -140,6 +143,7 @@ func (b *Bindings) runOptions(image string, homeMounts []mount.Mount, toolArgs [
 		r.Env = append(r.Env, "EDITOR="+editor)
 	}
 	r.Env = append(r.Env, terminalEnvNames...)
+	r.Env = append(r.Env, b.cfg.Env...)
 	return r
 }
 

@@ -76,10 +76,18 @@ curb claude -C ~/projects/myapp             # start in another directory
 curb claude -b ghcr.io/myorg/dev:latest     # use another base image
 curb claude -m ~/datasets                   # add a read-only mount
 curb claude -m /srv/cache:/cache:rw         # add a read-write mount at /cache
+curb claude -e NODE_ENV=test                # set a variable in the container
+curb claude -e API_TOKEN                    # copy a variable from the host
 curb claude -- --model claude-opus-4-6      # pass arguments to the agent
 ```
 
 `curb copilot` takes the same options. `curb help` lists all of them.
+
+Other users of the host may see the value of `-e NAME=VALUE` in the process
+list. Use `-e NAME` for a secret. It keeps the value out of the list.
+
+curb already passes your SSH agent to the container. Do not pass `SSH_AUTH_SOCK`
+with `-e`. The host path does not exist in the container.
 
 The first start builds an image and takes a while. Later starts reuse it.
 

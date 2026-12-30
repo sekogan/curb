@@ -49,11 +49,13 @@ type initOptions struct {
 
 // toolOptions are the options of a tool start.
 // workspaceDir is the physical path of the workspace.
+// env holds the container variables in order. Each one is NAME or NAME=VALUE.
 type toolOptions struct {
 	name         string
 	workspaceDir string
 	baseImage    string
 	mounts       []mount.Mount
+	env          []string
 	rebuildLevel imagebuilder.RebuildLevel
 	noRun        bool
 	noAutoUpdate bool
@@ -145,6 +147,15 @@ loop:
 				return cliOptions{}, err
 			}
 			specs = append(specs, value)
+		case "--env":
+			value, err := takeOptionValue(args, &i)
+			if err == nil {
+				err = checkEnvSpec(value)
+			}
+			if err != nil {
+				return cliOptions{}, err
+			}
+			o.env = append(o.env, value)
 		case "--rebuild":
 			level = "tool"
 		case "--no-run":
@@ -161,6 +172,9 @@ loop:
 			if value, ok := strings.CutPrefix(arg, "--rebuild="); ok {
 				level = value
 				continue
+			}
+			if strings.HasPrefix(arg, "--env=") || strings.HasPrefix(arg, "-e") {
+				return cliOptions{}, usageError("--env requires a space before the variable")
 			}
 			if strings.HasPrefix(arg, "-") {
 				return cliOptions{}, usageError("unknown option: " + arg)
@@ -198,6 +212,8 @@ func longOptionName(option string) string {
 		return "--base-image"
 	case "-m":
 		return "--mount"
+	case "-e":
+		return "--env"
 	case "-h":
 		return "--help"
 	}
@@ -212,6 +228,24 @@ func takeOptionValue(args []string, i *int) (string, error) {
 	}
 	*i++
 	return args[*i], nil
+}
+
+// checkEnvSpec checks spec, a container variable in the form NAME or NAME=VALUE.
+// An empty NAME is a usage error. So is a NAME that starts with "-".
+// So is a pattern of host variables such as "NAME*".
+// The error does not show spec, because it may hold a secret.
+func checkEnvSpec(spec string) error {
+	name, _, hasValue := strings.Cut(spec, "=")
+	if name == "" {
+		return usageError("--env requires a variable name before '='")
+	}
+	if strings.HasPrefix(name, "-") {
+		return usageError("--env does not accept a name that starts with '-'")
+	}
+	if !hasValue && strings.HasSuffix(name, "*") {
+		return usageError("--env does not accept a name that ends in '*': name each variable")
+	}
+	return nil
 }
 
 // joinExistingDir joins optionDir to baseDir. The result must be an existing directory.
@@ -299,6 +333,12 @@ Options:
                              mounts from the configuration files.
                              Mounts are relabelled for SELinux. Do not mount
                              shared system directories.
+  -e, --env NAME[=VALUE]     Set a variable in the container. Without =VALUE
+                             the value comes from the host. A variable that
+                             the host does not set is skipped. May be
+                             repeated. The last value of a name wins, also
+                             over a value that curb sets. Other users of the
+                             host may see VALUE in the process list.
   --rebuild[=LEVEL]          Rebuild the image without cache, from LEVEL up:
                                tool  the tool only (default)
                                curb  everything curb adds to the base image

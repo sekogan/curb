@@ -56,11 +56,13 @@ type app struct {
 // options are the options in effect for one start.
 // They merge the command line and the workspace configuration.
 // workspaceDir is the physical path of the workspace.
+// env holds the container variables in order. Each one is NAME or NAME=VALUE.
 type options struct {
 	workspaceDir string
 	baseImage    string
 	autoUpdate   bool
 	mounts       []mount.Mount
+	env          []string
 	rebuildLevel imagebuilder.RebuildLevel
 	noRun        bool
 	args         []string
@@ -225,6 +227,7 @@ func (a *app) runToolCommand(opts toolOptions) error {
 		HostHomeDir:       hostHomeDir,
 		WorkspaceDir:      o.workspaceDir,
 		Mounts:            mount.RemoveDuplicates(o.mounts),
+		Env:               o.env,
 		RequiredHomePaths: t.RequiredPaths(),
 		Getenv:            a.getenv,
 	})
@@ -327,6 +330,7 @@ func mergeOptions(opts toolOptions, workspaceConfig config.Config) options {
 		baseImage:    workspaceConfig.BaseImage,
 		autoUpdate:   workspaceConfig.AutoUpdate,
 		mounts:       slices.Concat(workspaceConfig.Mounts, opts.mounts),
+		env:          opts.env,
 		rebuildLevel: opts.rebuildLevel,
 		noRun:        opts.noRun,
 		args:         opts.args,

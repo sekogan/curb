@@ -48,6 +48,7 @@ func TestRunOptionsFull(t *testing.T) {
 			{HostPath: "/work/data", ContainerPath: "/work/data", Relabel: true},
 			{HostPath: "/work/extra", ContainerPath: "/mnt/extra", RW: true, Relabel: true},
 		},
+		Env:               []string{"B=1", "EDITOR=nano", "TERM", "B=2"},
 		RequiredHomePaths: []string{".tool"},
 		Getenv:            envOf(map[string]string{"SSH_AUTH_SOCK": "/ignored", "EDITOR": "vim", "HOME": "/x"}),
 	})
@@ -65,7 +66,10 @@ func TestRunOptionsFull(t *testing.T) {
 			{HostPath: "/etc/static/gitconfig", ContainerPath: "/etc/gitconfig"},
 			{HostPath: "/tmp/agent.sock", ContainerPath: "/run/ssh-agent.sock", RW: true},
 		},
-		Env:     []string{"SSH_AUTH_SOCK=/run/ssh-agent.sock", "EDITOR=vim", "TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"},
+		Env: []string{
+			"SSH_AUTH_SOCK=/run/ssh-agent.sock", "EDITOR=vim", "TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION",
+			"B=1", "EDITOR=nano", "TERM", "B=2",
+		},
 		Args:    []string{"-p", "hi"},
 		NoLabel: true,
 	}
