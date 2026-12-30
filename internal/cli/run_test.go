@@ -76,3 +76,29 @@ func TestLinkThatChangesDuringTheBuildHasNoEffect(t *testing.T) {
 		}
 	}
 }
+
+func TestStartAnnouncesEachSlowStep(t *testing.T) {
+	t.Parallel()
+	h := newHostTree(t, "home/me/app/")
+	a := h.app(t, "home/me/app")
+	podman := newFakePodman(t, "case \"$*\" in *curb2-demo:*) rm \"$0\" ;; esac")
+	a.registry = demoRegistry(t, missingVersionURL)
+	a.podmanCommand = podman.binPath()
+	a.run([]string{"demo"})
+	var got []string
+	for line := range strings.Lines(a.stderr.(*syncBuffer).String()) {
+		if strings.HasSuffix(line, "...\n") {
+			got = append(got, strings.TrimSpace(line))
+		}
+	}
+	want := []string{
+		"curb: checking the latest demo version...",
+		"curb: building common image ",
+		"curb: building demo image ",
+		"curb: removing the old images...",
+		"curb: starting demo...",
+	}
+	if !slices.EqualFunc(got, want, strings.HasPrefix) {
+		t.Errorf("messages = %q, want lines that start with %q", got, want)
+	}
+}

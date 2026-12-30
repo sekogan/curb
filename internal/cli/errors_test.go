@@ -202,7 +202,8 @@ func TestHandleImageBuildError(t *testing.T) {
 
 func TestImageStepErrorsReachTheUser(t *testing.T) {
 	t.Parallel()
-	building := "curb: building demo image " + testToolImage + " ...\n"
+	checking := "curb: checking the latest demo version...\n"
+	building := "curb: building demo image " + testToolImage + "...\n"
 	failedLine := "curb: update of " + testToolImage + " failed, starting the old image\n"
 	stale := []string{testCommonImage, testToolImage}
 	tests := []struct {
@@ -218,14 +219,14 @@ func TestImageStepErrorsReachTheUser(t *testing.T) {
 		stderr      string
 		enterWaits  int
 	}{
-		{name: "failed check", images: stale, fetchErr: errOffline, stderr: "curb: offline\ncurb: cannot check for a demo update, starting the current image\n", enterWaits: 1},
+		{name: "failed check", images: stale, fetchErr: errOffline, stderr: checking + "curb: offline\ncurb: cannot check for a demo update, starting the current image\n", enterWaits: 1},
 		{name: "failed label read", images: stale, labelErr: errors.New("no label"), stderr: "curb: no label\n" + failedLine, enterWaits: 1},
-		{name: "failed update build", images: stale, buildErr: errors.New("no space"), stderr: building + "curb: no space\n" + failedLine, enterWaits: 1},
+		{name: "failed update build", images: stale, buildErr: errors.New("no space"), stderr: checking + building + "curb: no space\n" + failedLine, enterWaits: 1},
 		{name: "failed Dockerfile rebuild", images: stale, dropsHash: true, fetchErr: errOffline, buildErr: errors.New("no space"),
-			stderr: "curb: cannot check the latest demo version, installing 1.0.0 again\n" + building + "curb: no space\n" + failedLine, enterWaits: 1},
-		{name: "interrupted update", images: stale, buildErr: errors.New("killed"), interrupted: true, stderr: building + "curb: update of " + testToolImage + " interrupted, starting the old image\n"},
-		{name: "failed first build", images: []string{testCommonImage}, buildErr: errors.New("no space"), code: 1, stops: true, stderr: building + "curb: no space\n"},
-		{name: "interrupted first build", images: []string{testCommonImage}, buildErr: errors.New("killed"), interrupted: true, code: exitInterrupted, stops: true, stderr: building},
+			stderr: checking + "curb: cannot check the latest demo version, installing 1.0.0 again\n" + building + "curb: no space\n" + failedLine, enterWaits: 1},
+		{name: "interrupted update", images: stale, buildErr: errors.New("killed"), interrupted: true, stderr: checking + building + "curb: update of " + testToolImage + " interrupted, starting the old image\n"},
+		{name: "failed first build", images: []string{testCommonImage}, buildErr: errors.New("no space"), code: 1, stops: true, stderr: checking + building + "curb: no space\n"},
+		{name: "interrupted first build", images: []string{testCommonImage}, buildErr: errors.New("killed"), interrupted: true, code: exitInterrupted, stops: true, stderr: checking + building},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -763,8 +763,8 @@ func TestToolCommandWithCurrentImagesStopsForNoRun(t *testing.T) {
 	if err := a.runCommand([]string{"demo", "--no-run"}); err != nil {
 		t.Fatalf("runCommand(demo --no-run) = %v, want nil", err)
 	}
-	if got := a.stderr.(*syncBuffer).String(); got != "" {
-		t.Errorf("stderr = %q, want nothing", got)
+	if got, want := a.stderr.(*syncBuffer).String(), "curb: checking the latest demo version...\n"; got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
 	}
 	if pathExists(filepath.Join(d.hostHomeDir, ".demo")) {
 		t.Error("a start with --no-run created the tool paths")

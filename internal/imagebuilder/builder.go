@@ -120,7 +120,7 @@ func (b *Builder) planVersionUpdate(ctx context.Context, plan Plan) (Plan, error
 	if !b.autoUpdate {
 		return plan, nil
 	}
-	latest, err := b.tool.FetchLatestVersion(ctx)
+	latest, err := b.fetchLatestVersion(ctx)
 	if err != nil {
 		return plan, UpdateCheckError{err}
 	}
@@ -206,7 +206,7 @@ func (b *Builder) buildUnderLocks(ctx context.Context, plan Plan) error {
 	if err != nil {
 		return err
 	}
-	b.log.Printf("building %s image %s ...", b.tool.Name(), b.toolImage.Name())
+	b.log.Printf("building %s image %s...", b.tool.Name(), b.toolImage.Name())
 	err = b.toolImage.Build(ctx, version, commonID, plan.forcesTool)
 	if err != nil {
 		return BuildError{err}
@@ -276,7 +276,7 @@ type lockable interface {
 func (b *Builder) lockImage(ctx context.Context, img lockable) (*image.HeldLock, error) {
 	lock, err := img.TryLock()
 	if errors.Is(err, image.ErrBusy) {
-		b.log.Printf("waiting for another process to build %s ...", img.Name())
+		b.log.Printf("waiting for another process to build %s...", img.Name())
 		lock, err = img.Lock(ctx)
 	}
 	return lock, err
@@ -289,7 +289,7 @@ func (b *Builder) buildCommonIfNeeded(ctx context.Context) (bool, error) {
 	if err != nil || !mustBuild {
 		return false, err
 	}
-	b.log.Printf("building common image %s ...", b.commonImage.Name())
+	b.log.Printf("building common image %s...", b.commonImage.Name())
 	return true, b.commonImage.Build(ctx, b.rebuildLevel >= RebuildCommon, b.rebuildLevel == RebuildBase)
 }
 
@@ -319,7 +319,7 @@ func (b *Builder) chooseVersionToReinstall(ctx context.Context, installed string
 	if !b.autoUpdate {
 		return installed
 	}
-	latest, err := b.tool.FetchLatestVersion(ctx)
+	latest, err := b.fetchLatestVersion(ctx)
 	if err != nil {
 		b.log.Printf("cannot check the latest %s version, installing %s again", b.tool.Name(), installed)
 		return installed
@@ -331,7 +331,7 @@ func (b *Builder) chooseVersionToReinstall(ctx context.Context, installed string
 // It returns "" when the fetch fails.
 // A failed fetch logs a line about the default version.
 func (b *Builder) fetchVersionToInstall(ctx context.Context) string {
-	version, err := b.tool.FetchLatestVersion(ctx)
+	version, err := b.fetchLatestVersion(ctx)
 	if err != nil {
 		b.log.Printf("cannot check the latest %s version, installing the default one", b.tool.Name())
 		return ""
@@ -339,8 +339,15 @@ func (b *Builder) fetchVersionToInstall(ctx context.Context) string {
 	return version
 }
 
-// removeOldImages removes the old images. It logs a line when that fails.
+// fetchLatestVersion returns the latest tool version. It logs a line before the fetch.
+func (b *Builder) fetchLatestVersion(ctx context.Context) (string, error) {
+	b.log.Printf("checking the latest %s version...", b.tool.Name())
+	return b.tool.FetchLatestVersion(ctx)
+}
+
+// removeOldImages removes the old images. It logs a line before the removal and another one when it fails.
 func (b *Builder) removeOldImages(ctx context.Context) {
+	b.log.Print("removing the old images...")
 	if err := b.toolImage.PruneUntagged(ctx); err != nil {
 		b.log.Print("cannot remove the old images")
 	}

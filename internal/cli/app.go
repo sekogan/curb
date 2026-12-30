@@ -279,6 +279,7 @@ func (a *app) runToolCommand(opts toolOptions) error {
 	if err := t.CreateRequiredPaths(hostHomeDir); err != nil {
 		return err
 	}
+	a.log.Printf("starting %s...", t.Name())
 	return podman.CLI{BinPath: podmanPath}.ExecRun(b.RunOptions(builder.ToolImageName(), homeMounts, o.args))
 }
 
